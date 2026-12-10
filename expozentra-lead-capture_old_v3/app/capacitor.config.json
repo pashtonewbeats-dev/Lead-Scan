@@ -1,0 +1,12 @@
+{
+  "appId": "com.expozentra.leads",
+  "appName": "Expozentra Leads",
+  "webDir": "dist",
+  "android": {
+    "allowMixedContent": false
+  },
+  "ios": {
+    "contentInset": "never"
+  },
+  "plugins": {}
+}

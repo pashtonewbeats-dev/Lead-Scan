@@ -1,0 +1,34 @@
+{
+  "name": "expozentra-lead-scanner",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Expozentra lead capture \u2014 one codebase for desktop browsers, Android and iOS",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "cap:sync": "npm run build && npx cap sync",
+    "android": "npm run build && npx cap sync android && npx cap open android",
+    "ios": "npm run build && npx cap sync ios && npx cap open ios"
+  },
+  "dependencies": {
+    "@capacitor-mlkit/barcode-scanning": "^8.1.1",
+    "@capacitor/android": "^8.0.0",
+    "@capacitor/app": "^8.0.0",
+    "@capacitor/camera": "^8.0.0",
+    "@capacitor/core": "^8.0.0",
+    "@capacitor/device": "^8.0.0",
+    "@capacitor/haptics": "^8.0.0",
+    "@capacitor/ios": "^8.0.0",
+    "@capacitor/network": "^8.0.0",
+    "@exxili/capacitor-nfc": "^0.0.12",
+    "@supabase/supabase-js": "^2.58.0",
+    "barcode-detector": "^3.0.0",
+    "qrcode": "^1.5.4"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "^8.0.0",
+    "vite": "^7.0.0"
+  }
+}

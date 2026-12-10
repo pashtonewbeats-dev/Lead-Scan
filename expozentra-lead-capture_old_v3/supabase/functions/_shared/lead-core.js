@@ -1,0 +1,283 @@
+// =====================================================================
+// Expozentra lead-core — ONE shared module used by:
+//   * Supabase Edge Functions (Deno)   import "../_shared/lead-core.js"
+//   * The desktop + Android + iOS app  import "@shared/lead-core.js"
+// Plain JavaScript, no dependencies, so both runtimes load it as is.
+// =====================================================================
+
+// ---------- normalisation ----------
+
+export function normalizeEmail(email) {
+  if (!email) return null;
+  const e = String(email).trim().toLowerCase().replace(/^mailto:/, "");
+  return isValidEmail(e) ? e : null;
+}
+
+export function isValidEmail(email) {
+  return /^[^\s@]+@[^\s@]+\.[a-z]{2,}$/i.test(String(email || "").trim());
+}
+
+/**
+ * Normalise a phone number to +<digits> (E.164 style).
+ * defaultCountryCode: digits only, e.g. "92" for Pakistan, "971" for UAE.
+ * Returns null when the result is not 8–15 digits.
+ */
+export function normalizePhone(phone, defaultCountryCode = "") {
+  if (!phone) return null;
+  let p = String(phone).trim().replace(/^tel:/i, "").replace(/\(0\)/g, "");
+  const plus = p.startsWith("+");
+  let digits = p.replace(/\D/g, "");
+  if (!digits) return null;
+  if (!plus) {
+    if (digits.startsWith("00")) digits = digits.slice(2);
+    else if (digits.startsWith("0") && defaultCountryCode) digits = defaultCountryCode + digits.slice(1);
+    else if (digits.startsWith("0")) return null; // local number, country unknown
+    else if (defaultCountryCode && digits.length <= 10) digits = defaultCountryCode + digits;
+  }
+  if (digits.length < 8 || digits.length > 15) return null;
+  return "+" + digits;
+}
+
+export function normalizeWebsite(url) {
+  if (!url) return null;
+  let u = String(url).trim();
+  if (!/^https?:\/\//i.test(u)) u = "https://" + u;
+  try {
+    const parsed = new URL(u);
+    return parsed.hostname.includes(".") ? parsed.toString().replace(/\/$/, "") : null;
+  } catch { return null; }
+}
+
+export function cleanText(v, max = 200) {
+  if (v === null || v === undefined) return null;
+  const s = String(v).replace(/[\u0000-\u001f\u007f]/g, " ").replace(/\s+/g, " ").trim();
+  return s ? s.slice(0, max) : null;
+}
+
+/** Sanitise an incoming contact object to the allowed fields. */
+export function cleanContact(c = {}, defaultCountryCode = "") {
+  return {
+    full_name: cleanText(c.full_name, 150),
+    company_name: cleanText(c.company_name, 150),
+    job_title: cleanText(c.job_title, 150),
+    email: c.email ? cleanText(c.email, 200)?.toLowerCase() ?? null : null,
+    phone: cleanText(c.phone, 40),
+    website: cleanText(c.website, 200),
+    country: cleanText(c.country, 80),
+    address: cleanText(c.address, 400),
+    normalized_email: normalizeEmail(c.email),
+    normalized_phone: normalizePhone(c.phone, defaultCountryCode),
+  };
+}
+
+// ---------- vCard / MeCard (QR digital cards and NFC tags) ----------
+
+/** Parse a vCard 2.1/3.0/4.0 text into contact fields. */
+export function parseVCard(text) {
+  if (!text || !/BEGIN:VCARD/i.test(text)) return null;
+  // unfold folded lines
+  const lines = String(text).replace(/\r\n[ \t]/g, "").replace(/\n[ \t]/g, "").split(/\r?\n/);
+  const out = {};
+  for (const raw of lines) {
+    const idx = raw.indexOf(":");
+    if (idx < 0) continue;
+    const keyPart = raw.slice(0, idx).toUpperCase();
+    const value = raw.slice(idx + 1).replace(/\\n/gi, " ").replace(/\\,/g, ",").replace(/\\;/g, ";").trim();
+    const key = keyPart.split(";")[0].replace(/^ITEM\d+\./, "");
+    if (!value) continue;
+    switch (key) {
+      case "FN": out.full_name ??= value; break;
+      case "N": {
+        if (!out.full_name) {
+          const [last, first, middle] = value.split(";");
+          out.full_name = [first, middle, last].filter(Boolean).join(" ").trim() || undefined;
+        }
+        break;
+      }
+      case "ORG": out.company_name ??= value.split(";")[0]; break;
+      case "TITLE": out.job_title ??= value; break;
+      case "EMAIL": out.email ??= value; break;
+      case "TEL": out.phone ??= value; break;
+      case "URL": out.website ??= value; break;
+      case "ADR": {
+        const parts = value.split(";").map((s) => s.trim()).filter(Boolean);
+        out.address ??= parts.join(", ");
+        const country = value.split(";")[6];
+        if (country) out.country ??= country.trim();
+        break;
+      }
+    }
+  }
+  return Object.keys(out).length ? out : null;
+}
+
+/** Parse a MECARD:N:...;TEL:...;EMAIL:...;; payload. */
+export function parseMeCard(text) {
+  if (!text || !/^MECARD:/i.test(text)) return null;
+  const body = text.replace(/^MECARD:/i, "");
+  const out = {};
+  for (const part of body.split(/(?<!\\);/)) {
+    const i = part.indexOf(":");
+    if (i < 0) continue;
+    const k = part.slice(0, i).toUpperCase();
+    const v = part.slice(i + 1).replace(/\\(.)/g, "$1").trim();
+    if (!v) continue;
+    if (k === "N") out.full_name = v.includes(",") ? v.split(",").reverse().join(" ").trim() : v;
+    if (k === "TEL") out.phone ??= v;
+    if (k === "EMAIL") out.email ??= v;
+    if (k === "ORG") out.company_name ??= v;
+    if (k === "URL") out.website ??= v;
+    if (k === "ADR") out.address ??= v;
+    if (k === "TITLE") out.job_title ??= v;
+  }
+  return Object.keys(out).length ? out : null;
+}
+
+/** A QR or NFC payload that itself carries contact data (not an event badge). */
+export function parseContactPayload(text) {
+  return parseVCard(text) || parseMeCard(text);
+}
+
+export const BOOTH_JOIN_PREFIX = "EXPOZENTRA-JOIN:";
+
+// ---------- business card OCR → fields with confidence ----------
+
+const TITLE_WORDS = /\b(ceo|cto|cfo|coo|founder|co-founder|director|manager|head|president|vice|vp|engineer|officer|executive|consultant|sales|marketing|owner|partner|lead|specialist|coordinator|chairman|md|gm|architect|analyst|advisor|representative)\b/i;
+const COMPANY_WORDS = /\b(ltd|limited|llc|inc|corp|corporation|company|co\.|pvt|private|group|gmbh|plc|s\.a\.|industries|enterprises|solutions|technologies|trading|traders|international|holding|holdings)\b/i;
+const ADDRESS_WORDS = /\b(street|st\.|road|rd\.|avenue|ave|floor|suite|block|plaza|tower|building|p\.?o\.? box|sector|phase|lane|blvd|boulevard|city|district)\b/i;
+
+/**
+ * Turn OCR text from a business card into suggested fields.
+ * Each field: { value, confidence: "high" | "review" | "missing" }
+ * Nothing here is treated as verified — the review screen must confirm.
+ */
+export function parseBusinessCard(text, defaultCountryCode = "") {
+  const lines = String(text || "")
+    .split(/\r?\n/).map((l) => l.replace(/\s+/g, " ").trim()).filter((l) => l.length > 1);
+  const used = new Set();
+  const field = (value, confidence) => ({ value: value ?? "", confidence: value ? confidence : "missing" });
+
+  // email
+  let email = null;
+  for (const [i, l] of lines.entries()) {
+    const m = l.match(/[A-Z0-9._%+-]+\s?@\s?[A-Z0-9.-]+\.[A-Z]{2,}/i);
+    if (m) { email = m[0].replace(/\s/g, "").toLowerCase(); used.add(i); break; }
+  }
+
+  // phones (prefer mobile labels)
+  const phones = [];
+  for (const [i, l] of lines.entries()) {
+    if (/fax/i.test(l)) continue;
+    const matches = l.match(/(\+?\d[\d\s().-]{6,}\d)/g);
+    if (matches) {
+      for (const m of matches) {
+        const n = normalizePhone(m, defaultCountryCode);
+        if (n) phones.push({ raw: m.trim(), n, mobile: /mob|cell|m[:.]|whats/i.test(l), i });
+      }
+    }
+  }
+  phones.sort((a, b) => Number(b.mobile) - Number(a.mobile));
+  const phone = phones[0] ?? null;
+  phones.forEach((p) => used.add(p.i));
+
+  // website
+  let website = null;
+  for (const [i, l] of lines.entries()) {
+    if (used.has(i)) continue;
+    const m = l.match(/((https?:\/\/)?(www\.)?[a-z0-9-]+(\.[a-z0-9-]+)*\.[a-z]{2,}(\/\S*)?)/i);
+    if (m && !l.includes("@") && (/www\.|https?:/i.test(m[0]) || /\.(com|net|org|io|co|pk|ae|sa|biz|info)\b/i.test(m[0]))) {
+      website = m[0]; used.add(i); break;
+    }
+  }
+
+  // job title
+  let title = null, titleIdx = -1;
+  for (const [i, l] of lines.entries()) {
+    if (used.has(i)) continue;
+    if (TITLE_WORDS.test(l) && l.length <= 60) { title = l; titleIdx = i; used.add(i); break; }
+  }
+
+  // company
+  let company = null, companyConf = "review";
+  for (const [i, l] of lines.entries()) {
+    if (used.has(i)) continue;
+    if (COMPANY_WORDS.test(l)) { company = l; used.add(i); companyConf = "high"; break; }
+  }
+  if (!company && email) {
+    const domain = email.split("@")[1]?.split(".")[0];
+    const generic = ["gmail", "yahoo", "hotmail", "outlook", "live", "icloud", "aol", "proton"];
+    if (domain && !generic.includes(domain)) company = domain.charAt(0).toUpperCase() + domain.slice(1);
+  }
+
+  // name: line near the title, 2–4 words, letters only, not all caps company-like
+  let name = null, nameConf = "review";
+  const isNameLike = (l) =>
+    /^[\p{L}][\p{L}'.-]*(\s[\p{L}][\p{L}'.-]*){1,3}$/u.test(l) && !COMPANY_WORDS.test(l) && !TITLE_WORDS.test(l) && !ADDRESS_WORDS.test(l);
+  const candidates = [titleIdx - 1, titleIdx + 1].filter((i) => i >= 0 && i < lines.length && !used.has(i));
+  for (const i of candidates) if (isNameLike(lines[i])) { name = lines[i]; used.add(i); nameConf = "high"; break; }
+  if (!name) for (const [i, l] of lines.entries()) if (!used.has(i) && isNameLike(l)) { name = l; used.add(i); break; }
+
+  // address: remaining lines with address words
+  const addr = lines.filter((l, i) => !used.has(i) && (ADDRESS_WORDS.test(l) || /\d{3,}/.test(l) && /,/.test(l)));
+
+  return {
+    full_name: field(name, nameConf),
+    job_title: field(title, "review"),
+    company_name: field(company, companyConf),
+    email: field(email, email && isValidEmail(email) ? "high" : "review"),
+    phone: field(phone?.raw ?? null, phone ? "high" : "missing"),
+    website: field(website, "review"),
+    address: field(addr.join(", ") || null, "review"),
+    country: field(null, "missing"),
+  };
+}
+
+// ---------- lead scoring ----------
+
+/** Default rules from the blueprint (max 30+25+20+15+10 = 100); exhibitors can override in exhibitors.settings.scoring */
+export const DEFAULT_SCORING = {
+  purchase_intention: { immediate: 30, planned: 15, researching: 5 },
+  timeline: { within_30_days: 25, within_90_days: 15, within_6_months: 8, later: 0 },
+  decision_maker: 20,
+  budget_confirmed: 15,
+  product_interest: 10,
+  hot_min: 80,
+  warm_min: 50,
+};
+
+/**
+ * qualification: { purchase_intention, decision_maker, budget_confirmed, product_interest:[], answers:{questionId:value} }
+ * questions: rows from qualification_questions (with score_rules)
+ */
+export function scoreLead(qualification = {}, questions = [], rules = DEFAULT_SCORING) {
+  const r = { ...DEFAULT_SCORING, ...(rules || {}) };
+  let score = 0;
+  score += r.purchase_intention?.[qualification.purchase_intention] ?? 0;
+  score += r.timeline?.[qualification.timeline] ?? 0;
+  if (qualification.decision_maker === true) score += r.decision_maker;
+  if (qualification.budget_confirmed === true) score += r.budget_confirmed;
+  if (Array.isArray(qualification.product_interest) && qualification.product_interest.length) score += r.product_interest;
+
+  const answers = qualification.answers || {};
+  for (const q of questions) {
+    const a = answers[q.id];
+    if (a === undefined || a === null || a === "") continue;
+    const rulesQ = q.score_rules || {};
+    if (Array.isArray(a)) for (const v of a) score += Number(rulesQ[String(v)] ?? 0);
+    else if (q.type === "rating") score += Number(rulesQ.per_point ?? 0) * Number(a);
+    else score += Number(rulesQ[String(a)] ?? 0);
+  }
+  score = Math.max(0, Math.min(100, Math.round(score)));
+  const priority = score >= r.hot_min ? "hot" : score >= r.warm_min ? "warm" : "cold";
+  return { score, priority };
+}
+
+// ---------- ids ----------
+
+export function uuidv4() {
+  if (globalThis.crypto?.randomUUID) return globalThis.crypto.randomUUID();
+  const b = crypto.getRandomValues(new Uint8Array(16));
+  b[6] = (b[6] & 0x0f) | 0x40; b[8] = (b[8] & 0x3f) | 0x80;
+  const h = [...b].map((x) => x.toString(16).padStart(2, "0")).join("");
+  return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
+}

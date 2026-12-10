@@ -1,0 +1,169 @@
+import "./styles.css";
+import { supabase } from "./lib/supabase.js";
+import { platform } from "./lib/platform.js";
+import { state, loadSession } from "./state.js";
+import * as sync from "./offline/sync.js";
+import { html, raw, esc, toast, $ } from "./ui/dom.js";
+import { renderLogin, renderBoothPicker } from "./ui/auth.js";
+import { renderScanner } from "./ui/scanner.js";
+import { renderLeads, renderLeadDetail } from "./ui/leads.js";
+import { renderQueue, runPendingCardOcr } from "./ui/queue.js";
+import { renderSettings } from "./ui/settings.js";
+import { renderHome } from "./ui/home.js";
+import { renderFollowUps } from "./ui/followups.js";
+import { icon } from "./ui/icons.js";
+
+const app = document.getElementById("app");
+document.documentElement.dataset.platform = platform;
+
+const routes = {
+  home: renderHome,
+  followups: renderFollowUps,
+  scan: renderScanner,
+  leads: renderLeads,
+  lead: renderLeadDetail,
+  queue: renderQueue,
+  settings: renderSettings,
+};
+
+let cleanup = null;
+let renderSeq = 0;
+
+export function go(route, params = {}) {
+  const q = new URLSearchParams(params).toString();
+  location.hash = `#/${route}${q ? "?" + q : ""}`;
+}
+
+function parseHash() {
+  const [path, query] = location.hash.replace(/^#\/?/, "").split("?");
+  return { route: path || "home", params: Object.fromEntries(new URLSearchParams(query ?? "")) };
+}
+
+async function render() {
+  // Renders can overlap (hash change + auth event). Only the newest one may keep
+  // its listeners; older ones are cleaned up as soon as they finish.
+  const seq = ++renderSeq;
+  if (typeof cleanup === "function") { try { cleanup(); } catch { /* */ } }
+  cleanup = null;
+  const keep = (c) => {
+    if (seq !== renderSeq) { if (typeof c === "function") c(); return; }
+    cleanup = c;
+  };
+
+  if (!state.user) { keep(await renderLogin(app, { onDone: boot })); return; }
+  if (!state.booth) {
+    keep(await renderBoothPicker(app, { onDone: () => { if (location.hash !== "#/home") go("home"); else render(); } }));
+    return;
+  }
+
+  const { route, params } = parseHash();
+  const view = routes[route] ?? renderHome;
+  app.innerHTML = shell(route);
+  bindShell();
+  await updateCounts();
+  if (seq !== renderSeq) return;
+  keep(await view($("#view"), params, { go, rerender: render }));
+}
+
+function shell(active) {
+  const b = state.booth;
+  const cur = active === "lead" ? "leads" : active;
+  const item = (id, label, ic, cls = "") =>
+    `<a href="#/${id}" class="nav-item ${cls} ${cur === id ? "active" : ""}" data-tab="${id}" ${cur === id ? 'aria-current="page"' : ""}>
+      ${icon(ic, 22)}<span>${esc(label)}</span>${id === "queue" || id === "settings" ? `<span class="badge" data-queue-badge hidden></span>` : ""}</a>`;
+  return html`
+  <div class="layout">
+    <aside class="sidebar">
+      <div class="brand">Expozentra <span>Leads</span></div>
+      <div class="side-ctx" title="Leads captured here are saved to this company and booth">
+        <strong>${b.company_name}</strong>
+        <span>Booth ${b.booth_number}</span>
+        <span class="muted">${b.event_name}</span>
+      </div>
+      <nav class="nav" aria-label="Main">
+        ${raw(item("home", "Home", "home", "m-show"))}
+        ${raw(item("leads", "Leads", "leads", "m-show"))}
+        ${raw(item("scan", "Scan", "scan", "m-show m-scan"))}
+        ${raw(item("followups", "Follow-ups", "tasks", "m-show"))}
+        ${raw(item("queue", "Sync", "sync", "m-hide"))}
+        ${raw(item("settings", "Settings", "settings", "m-show m-more"))}
+      </nav>
+      <div class="side-foot">
+        <span class="conn ${state.online ? "on" : "off"}" id="conn" role="button" tabindex="0" title="Tap to sync now">${raw(icon("wifi", 14))}<span>${state.online ? "Online" : "Offline"}</span></span>
+        <a class="pending" id="pending-pill" href="#/queue" hidden></a>
+        <span class="who muted small">${state.user.email ?? ""}</span>
+      </div>
+    </aside>
+    <header class="mbar">
+      <div><strong>${b.company_name}</strong><span class="muted small"> · Booth ${b.booth_number}</span></div>
+      <a class="pending" id="pending-pill-m" href="#/queue" hidden></a>
+      <span class="conn-dot ${state.online ? "on" : "off"}" id="conn-m" title="${state.online ? "Online" : "Offline"}"></span>
+    </header>
+    <main id="view" class="view"></main>
+  </div>`;
+}
+
+function bindShell() {
+  $("#conn")?.addEventListener("click", () => { sync.processQueue(); toast("Syncing…", "info", 1200); });
+}
+
+export async function updateCounts() {
+  const c = await sync.pendingCount();
+  for (const pill of [$("#pending-pill"), $("#pending-pill-m")]) {
+    if (!pill) continue;
+    pill.hidden = c.pending + c.attention === 0;
+    pill.textContent = c.attention ? `${c.attention} need a decision` : `${c.pending} waiting to sync`;
+    pill.classList.toggle("warn", c.attention > 0);
+  }
+  for (const badge of document.querySelectorAll("[data-queue-badge]")) {
+    const n = c.pending + c.attention;
+    badge.hidden = n === 0;
+    badge.textContent = String(n);
+    badge.classList.toggle("warn", c.attention > 0);
+  }
+  return c;
+}
+
+async function boot() {
+  await loadSession();
+  render();
+}
+
+// ---------- global listeners ----------
+window.addEventListener("hashchange", render);
+
+let booted = false;
+supabase.auth.onAuthStateChange((event, session) => {
+  if (!booted) return;
+  const had = !!state.user;
+  state.user = session?.user ?? null;
+  // re-render only on a real sign-in/out, never on token refresh (would interrupt a capture)
+  if (event === "SIGNED_OUT" && had) setTimeout(boot, 0);
+});
+
+sync.events.addEventListener("changed", () => updateCounts());
+sync.events.addEventListener("connectivity", (e) => {
+  state.online = e.detail;
+  const el = $("#conn");
+  if (el) { el.querySelector("span").textContent = e.detail ? "Online" : "Offline"; el.className = `conn ${e.detail ? "on" : "off"}`; }
+  const dot = $("#conn-m");
+  if (dot) { dot.className = `conn-dot ${e.detail ? "on" : "off"}`; dot.title = e.detail ? "Online" : "Offline"; }
+  if (e.detail) runPendingCardOcr();
+});
+sync.events.addEventListener("synced", (e) => {
+  const r = e.detail.res;
+  if (r?.status === "updated") toast(`${r.lead?.full_name ?? "Visitor"} was already a lead — scan added`, "info");
+});
+sync.events.addEventListener("needs_review", () => toast("Possible duplicate — check the Sync tab", "warn"));
+sync.events.addEventListener("failed", (e) => toast(e.detail.error.message, "error", 5000));
+sync.events.addEventListener("revoked", () => {
+  toast("This device was signed out by your exhibitor admin. Local data was removed.", "error", 8000);
+  boot();
+});
+sync.events.addEventListener("auth_required", () => toast("Please sign in again to sync.", "warn"));
+
+boot().then(() => {
+  booted = true;
+  sync.startAutoSync();
+  runPendingCardOcr();
+});

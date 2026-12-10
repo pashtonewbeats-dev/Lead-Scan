@@ -1,0 +1,6 @@
+node_modules/
+dist/
+.env
+android/
+ios/
+supabase/.temp/
