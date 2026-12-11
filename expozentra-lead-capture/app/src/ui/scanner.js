@@ -166,6 +166,19 @@ export function newDraft(source) {
   };
 }
 
+/** Accept any QR: keep whatever it holds on the lead so nothing is lost.
+ *  A link goes into Website; any other code is noted as the badge code. */
+function keepAnyQr(draft, text) {
+  const t = String(text).trim();
+  const shown = t.length > 120 ? t.slice(0, 120) + "…" : t;
+  if (/^https?:\/\/\S+$/i.test(t)) {
+    if (!draft.contact.website) draft.contact.website = t;
+    return "Link from the QR added as Website. Add the visitor's name, email or phone.";
+  }
+  if (!draft.note.includes(shown)) draft.note = draft.note ? `${draft.note}\nBadge: ${shown}` : `Badge: ${shown}`;
+  return `Badge ${shown} captured. Add the visitor's name, email or phone.`;
+}
+
 async function onBadge(text, { rapid }) {
   const draft = newDraft("qr");
   draft.badge_payload = text;
@@ -180,17 +193,16 @@ async function onBadge(text, { rapid }) {
       draft.info = r.message;
       draft.existing_lead = r.existing_lead;
       draft.visitor_found = r.kind === "visitor";
-      if (r.kind === "unknown" && !rapid) {
-        const shown = text.length > 80 ? text.slice(0, 80) + "…" : text;
-        draft.info = `This QR has no visitor details and isn't a registered badge for this event. Please type the details. (QR contains: ${shown})`;
-      }
+      if (r.kind === "unknown") draft.info = keepAnyQr(draft, text);
       if (r.kind === "invalid_signature") { feedback("warn"); toast(r.message, "error"); return; }
     } catch (e) {
       if (!(e instanceof ApiError) || !e.retryable) { toast(e.message, "error"); }
-      draft.info = "Badge saved. Visitor details will load when the device is back online.";
+      keepAnyQr(draft, text);
+      draft.info = "Badge saved. Registered visitor details will be added when the device is back online.";
     }
   } else if (!card) {
-    draft.info = "Offline: badge saved. Visitor details will load when the device is back online.";
+    keepAnyQr(draft, text);
+    draft.info = "Offline: badge saved. Registered visitor details will be added when the device is back online.";
   }
 
   if (draft.existing_lead) {

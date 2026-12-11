@@ -183,9 +183,21 @@ export function parseTextContact(text) {
   return out.email || out.phone ? out : null;
 }
 
+/** A link whose query holds contact details, e.g. https://reg.site/v?name=Sara&email=sara@x.ae */
+export function parseUrlContact(text) {
+  const t = String(text || "").trim();
+  if (!/^https?:\/\/\S+$/i.test(t)) return null;
+  let u;
+  try { u = new URL(t); } catch { return null; }
+  const obj = {};
+  for (const [k, v] of u.searchParams) obj[k] = v;
+  const c = parseJsonContact(JSON.stringify(obj));
+  return c ? { ...c, website: c.website ?? t } : null;
+}
+
 /** A QR or NFC payload that itself carries contact data (not an event badge). */
 export function parseContactPayload(text) {
-  return parseVCard(text) || parseMeCard(text) || parseJsonContact(text) || parseTextContact(text);
+  return parseVCard(text) || parseMeCard(text) || parseJsonContact(text) || parseUrlContact(text) || parseTextContact(text);
 }
 
 export const BOOTH_JOIN_PREFIX = "EXPOZENTRA-JOIN:";

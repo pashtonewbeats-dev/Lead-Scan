@@ -121,7 +121,8 @@ serve(async (req, body: Any) => {
   for (const [k, v] of Object.entries(body.contact ?? {})) if (v !== null && v !== undefined && String(v).trim() !== "") merged[k] = v;
   const contact = cleanContact(merged, countryCode);
 
-  if (!visitorId && !contact.full_name && !contact.normalized_email && !contact.normalized_phone) {
+  // Any scanned QR counts as a lead (details can be added later); otherwise need name, email or phone.
+  if (!visitorId && !payloadHash && !contact.full_name && !contact.normalized_email && !contact.normalized_phone) {
     return reject("empty_lead", "Add at least a name, email or phone.");
   }
   if (contact.email && !contact.normalized_email) return reject("invalid_email", "Email address looks invalid.");
