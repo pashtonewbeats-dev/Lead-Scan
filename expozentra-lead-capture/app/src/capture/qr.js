@@ -23,7 +23,9 @@ async function scanNative() {
     }
   }
   const { barcodes } = await BarcodeScanner.scan({
-    formats: [BarcodeFormat.QrCode, BarcodeFormat.Pdf417, BarcodeFormat.Aztec, BarcodeFormat.DataMatrix, BarcodeFormat.Code128],
+    formats: [BarcodeFormat.QrCode, BarcodeFormat.Pdf417, BarcodeFormat.Aztec, BarcodeFormat.DataMatrix,
+      BarcodeFormat.Code128, BarcodeFormat.Code39, BarcodeFormat.Code93, BarcodeFormat.Codabar, BarcodeFormat.Itf,
+      BarcodeFormat.Ean13, BarcodeFormat.Ean8, BarcodeFormat.UpcA, BarcodeFormat.UpcE],
     autoZoom: true,
   });
   return barcodes?.[0]?.rawValue ?? barcodes?.[0]?.displayValue ?? null;
@@ -34,7 +36,9 @@ async function scanNative() {
  * for every new code. Returns a stop() function.
  * continuous=true keeps scanning (rapid scan mode), ignoring repeats for 4 s.
  */
-const WANT = ["qr_code", "pdf417", "aztec", "data_matrix", "code_128"];
+// 2D codes (QR, PDF417 on many badges, Aztec, Data Matrix) and the common 1D barcodes.
+const WANT = ["qr_code", "pdf417", "aztec", "data_matrix",
+  "code_128", "code_39", "code_93", "codabar", "itf", "ean_13", "ean_8", "upc_a", "upc_e"];
 
 /** A BarcodeDetector that can really read QR codes. Windows/Linux Chrome expose a
  *  native BarcodeDetector that supports no formats and throws on detect(), so
@@ -117,7 +121,7 @@ export async function startWebcamScanner(container, onCode, { continuous = false
 /** Read a QR from an image file (e.g. a screenshot of an e-badge). */
 export async function scanImageFile(file) {
   const bitmap = await createImageBitmap(file);
-  const detector = await makeDetector(["qr_code", "pdf417", "aztec", "data_matrix"]);
+  const detector = await makeDetector();
   const codes = await detector.detect(bitmap);
   return codes[0]?.rawValue ?? null;
 }
