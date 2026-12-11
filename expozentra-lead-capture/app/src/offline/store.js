@@ -56,7 +56,7 @@ async function getKey() {
 // crypto.subtle only exists on HTTPS / localhost / inside the app. On plain HTTP
 // (never use that in production) records are stored unencrypted so capture still works.
 const canEncrypt = !!globalThis.crypto?.subtle;
-if (!canEncrypt) console.warn("Expozentra: insecure context — offline queue is NOT encrypted. Serve the app over HTTPS.");
+if (!canEncrypt) console.warn("ExpoZentra: insecure context — offline queue is NOT encrypted. Serve the app over HTTPS.");
 
 async function encrypt(obj) {
   if (!canEncrypt) return { plain: obj instanceof ArrayBuffer ? obj : JSON.stringify(obj) };

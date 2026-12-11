@@ -75,7 +75,7 @@ function shell(active) {
   return html`
   <div class="layout">
     <aside class="sidebar">
-      <div class="brand">Expozentra <span>Leads</span></div>
+      <div class="brand"><img src="./images/expozentra-logo-cropped.png" alt="ExpoZentra"><span>Leads</span></div>
       <div class="side-ctx" title="Leads captured here are saved to this company and booth">
         <strong>${b.company_name}</strong>
         <span>Booth ${b.booth_number}</span>

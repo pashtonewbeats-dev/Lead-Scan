@@ -62,7 +62,7 @@ export function readOnce({ timeoutMs = 30000 } = {}) {
     try { ws = new WebSocket(url); } catch { clearTimeout(timer); reject(new Error("NFC helper not running.")); return; }
     const done = () => { clearTimeout(timer); try { ws.close(); } catch { /* */ } };
     cancel = done;
-    ws.onerror = () => { done(); reject(new Error("NFC helper not running. Start the Expozentra NFC helper or use the USB reader in keyboard mode.")); };
+    ws.onerror = () => { done(); reject(new Error("NFC helper not running. Start the ExpoZentra NFC helper or use the USB reader in keyboard mode.")); };
     ws.onmessage = (ev) => {
       try {
         const msg = JSON.parse(ev.data);

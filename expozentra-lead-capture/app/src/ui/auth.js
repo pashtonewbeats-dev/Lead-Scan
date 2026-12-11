@@ -9,8 +9,9 @@ export async function renderLogin(root, { onDone }) {
   root.innerHTML = html`
   <section class="auth">
     <div class="auth-card">
-      <h1>Expozentra <span>Leads</span></h1>
-      <p class="muted">Sign in with your Expozentra portal account.</p>
+      <img class="auth-logo" src="./images/expozentra-logo-cropped.png" alt="ExpoZentra">
+      <h1>Lead scanning</h1>
+      <p class="muted">Sign in with your ExpoZentra portal account.</p>
       <form id="pw-form" class="stack">
         <label>Email<input name="email" type="email" autocomplete="username" required></label>
         <label>Password<input name="password" type="password" autocomplete="current-password" required></label>

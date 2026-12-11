@@ -1,6 +1,13 @@
-# Expozentra Lead Scanning
+# ExpoZentra Lead Scanning
 
-> Expozentra Leads is an event lead-capture application for exhibitors and organizers.
+> ExpoZentra Leads is an event lead-capture application for trade show and exhibition exhibitors and organizers.
 
 ## Application
-- [Expozentra Leads](https://lead-scanning.expozentra.com/): Scan visitor badges and business cards, capture lead details, work offline, synchronize captures, and manage follow-ups. Sign-in requires an Expozentra portal account and an event or booth configured for lead capture.
+- [ExpoZentra Leads](https://lead-scanning.expozentra.com/): Scan visitor badges and business cards, capture lead details, work offline, synchronize captures, and manage follow-ups. Sign-in requires an ExpoZentra portal account and an event or booth configured for lead capture.
+
+## ExpoZentra
+- [About ExpoZentra](https://expozentra.com/about): Event management software for trade shows and exhibitions.
+- [Contact ExpoZentra](https://expozentra.com/contact): Contact the team at [info@expozentra.com](mailto:info@expozentra.com).
+- [Terms of use](https://expozentra.com/terms)
+- [Privacy](https://expozentra.com/privacy)
+- [LinkedIn](https://www.linkedin.com/company/expozentra)

@@ -47,7 +47,7 @@ export async function renderQueue(root) {
     if (!item) return;
     const act = btn.dataset.act;
     if (act === "retry") sync.retry(id);
-    if (act === "discard" && confirm("Remove this capture from the device? It has not been saved to Expozentra.")) sync.discard(id);
+    if (act === "discard" && confirm("Remove this capture from the device? It has not been saved to ExpoZentra.")) sync.discard(id);
     if (act === "new") sync.retry(id, { duplicate_decision: { action: "create_new" } });
     if (act === "link") sync.retry(id, { duplicate_decision: { action: "link", lead_id: btn.dataset.lead } });
     if (act === "edit") openFromQueue(item);
