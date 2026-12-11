@@ -192,9 +192,26 @@ export const BOOTH_JOIN_PREFIX = "EXPOZENTRA-JOIN:";
 
 // ---------- business card OCR → fields with confidence ----------
 
-const TITLE_WORDS = /\b(ceo|cto|cfo|coo|founder|co-founder|director|manager|head|president|vice|vp|engineer|officer|executive|consultant|sales|marketing|owner|partner|lead|specialist|coordinator|chairman|md|gm|architect|analyst|advisor|representative)\b/i;
-const COMPANY_WORDS = /\b(ltd|limited|llc|inc|corp|corporation|company|co\.|pvt|private|group|gmbh|plc|s\.a\.|industries|enterprises|solutions|technologies|trading|traders|international|holding|holdings)\b/i;
-const ADDRESS_WORDS = /\b(street|st\.|road|rd\.|avenue|ave|floor|suite|block|plaza|tower|building|p\.?o\.? box|sector|phase|lane|blvd|boulevard|city|district)\b/i;
+// "md" is deliberately not here: on South Asian cards "Md" is usually Muhammad (a name).
+const TITLE_WORDS = /\b(ceo|cto|cfo|coo|cmo|cio|founder|co-founder|director|manager|mgr|head|president|vice|vp|svp|evp|engineer|officer|executive|consultant|sales|marketing|owner|partner|lead|specialist|coordinator|chairman|chairperson|gm|architect|analyst|advisor|adviser|representative|buyer|purchasing|procurement|supervisor|assistant|associate|administrator|accountant|auditor|designer|developer|programmer|technician|agent|scientist|researcher|professor|lecturer|teacher|intern|trainee|secretary|treasurer|editor|producer|planner|merchandiser|controller|superintendent|foreman|principal|chief|senior|junior|account|business development|operations|strategist|recruiter|hr|pharmacist|physician|surgeon|nurse|attorney|lawyer|counsel)\b/i;
+// Arabic / Urdu job words (\b does not work with Arabic script)
+const TITLE_WORDS_AR = /(مدير|رئيس|مهندس|مستشار|مندوب|مسؤول|منسق|محاسب|أخصائي|اخصائي|مشرف|نائب|مؤسس|شريك|مینیجر|ڈائریکٹر|انجینئر)/;
+const isTitle = (l) => (TITLE_WORDS.test(l) || TITLE_WORDS_AR.test(l) || /^m\.?d\.?$/i.test(l.trim()));
+const COMPANY_WORDS = /\b(ltd|limited|llc|l\.l\.c|fze|fzco|fzc|fz-llc|wll|w\.l\.l|inc|corp|corporation|company|co\.|pvt|private|group|gmbh|plc|s\.a\.|industries|enterprises|solutions|technologies|technology|trading|traders|international|holding|holdings|est\.|establishment|studio|agency|consulting|consultancy|labs|systems|services|contracting|manufacturing)\b/i;
+const ADDRESS_WORDS = /\b(street|st\.|road|rd\.|avenue|ave|floor|suite|block|plaza|tower|building|p\.?o\.? box|sector|phase|lane|blvd|boulevard|city|district|area|zone|marina|downtown|jumeirah|deira|bur dubai|business bay|free zone|dubai|abu dhabi|sharjah|ajman|riyadh|jeddah|dammam|doha|kuwait|muscat|manama|karachi|lahore|islamabad|london|uae|ksa|pakistan)\b/i;
+const HONORIFIC = /^(mr|mrs|ms|miss|dr|eng|engr|prof|sheikh|sh|h\.?\s?e)\.?\s+/i;
+const DEGREES = /(,\s*|\s+)(ph\.?d|mba|cpa|pmp|msc|bsc|ceng|p\.?e|acca|cfa)\.?\s*$/i;
+/** Strip "Dr." / ", PhD" so the person's name itself remains. */
+const cleanName = (l) => { let s = l.trim(), prev; do { prev = s; s = s.replace(DEGREES, "").trim(); } while (s !== prev); return s.replace(HONORIFIC, "").trim(); };
+/** "Sara Ahmed - Marketing Director" / "Sara Ahmed, CEO" → [name, title] */
+function splitNameTitle(l) {
+  const parts = l.split(/\s+[-–—|]\s+|\s*,\s*|\s+\/\s+/).map((s) => s.trim()).filter(Boolean);
+  if (parts.length < 2) return null;
+  const ti = parts.findIndex((p) => isTitle(p) && !COMPANY_WORDS.test(p));
+  if (ti < 0) return null;
+  const rest = parts.filter((_, i) => i !== ti).join(" ");
+  return { name: rest, title: parts[ti] };
+}
 
 /**
  * Turn OCR text from a business card into suggested fields.
@@ -240,32 +257,64 @@ export function parseBusinessCard(text, defaultCountryCode = "") {
     }
   }
 
-  // job title
-  let title = null, titleIdx = -1;
+  const isNameLike = (l) => {
+    const n = cleanName(l);
+    return /^[\p{L}][\p{L}'.-]*(\s[\p{L}][\p{L}'.-]*){1,4}$/u.test(n) &&
+      !COMPANY_WORDS.test(n) && !isTitle(n) && !ADDRESS_WORDS.test(n);
+  };
+
+  // a line holding both: "Sara Ahmed - Marketing Director"
+  let name = null, nameConf = "review", title = null, titleIdx = -1;
   for (const [i, l] of lines.entries()) {
     if (used.has(i)) continue;
-    if (TITLE_WORDS.test(l) && l.length <= 60) { title = l; titleIdx = i; used.add(i); break; }
+    const s = splitNameTitle(l);
+    if (s && isNameLike(s.name)) { name = cleanName(s.name); title = s.title; titleIdx = i; nameConf = "high"; used.add(i); break; }
   }
 
-  // company
+  // job title: a short title-word line that is not the company name
+  if (!title) {
+    for (const [i, l] of lines.entries()) {
+      if (used.has(i)) continue;
+      if (isTitle(l) && !COMPANY_WORDS.test(l) && l.length <= 60 && !/\d{3,}/.test(l)) { title = l; titleIdx = i; used.add(i); break; }
+    }
+  }
+
+  // name: score each name-like line. Matching the email ("sara.ahmed@") is the
+  // strongest signal, then sitting next to the title, then being near the top.
+  if (!name) {
+    const local = (email ?? "").split("@")[0].toLowerCase();
+    const tokens = local.split(/[._\-+\d]+/).filter((t) => t.length >= 3);
+    let best = null;
+    for (const [i, l] of lines.entries()) {
+      if (used.has(i) || !isNameLike(l)) continue;
+      const low = cleanName(l).toLowerCase();
+      let score = 0;
+      if (tokens.some((t) => low.includes(t)) || (local.length >= 3 && low.replace(/[^\p{L}]/gu, "").includes(local.replace(/[^a-z]/g, "")))) score += 3;
+      if (titleIdx >= 0 && Math.abs(i - titleIdx) === 1) score += 2;
+      if (i <= 1) score += 1;
+      if (!best || score > best.score) best = { i, score };
+    }
+    if (best) { name = cleanName(lines[best.i]); used.add(best.i); nameConf = best.score >= 2 ? "high" : "review"; }
+  }
+
+  // company: a line with a company word; else the line beside the title/name;
+  // else the email domain
   let company = null, companyConf = "review";
   for (const [i, l] of lines.entries()) {
     if (used.has(i)) continue;
-    if (COMPANY_WORDS.test(l)) { company = l; used.add(i); companyConf = "high"; break; }
+    if (COMPANY_WORDS.test(l) && !/@/.test(l)) { company = l; used.add(i); companyConf = "high"; break; }
+  }
+  if (!company && titleIdx >= 0) {
+    for (const i of [titleIdx + 1, titleIdx - 1]) {
+      const l = lines[i];
+      if (l && !used.has(i) && !/@|\d{4,}|https?:|www\./i.test(l) && !ADDRESS_WORDS.test(l) && l.length <= 60) { company = l; used.add(i); break; }
+    }
   }
   if (!company && email) {
     const domain = email.split("@")[1]?.split(".")[0];
-    const generic = ["gmail", "yahoo", "hotmail", "outlook", "live", "icloud", "aol", "proton"];
+    const generic = ["gmail", "yahoo", "hotmail", "outlook", "live", "icloud", "aol", "proton", "msn", "ymail"];
     if (domain && !generic.includes(domain)) company = domain.charAt(0).toUpperCase() + domain.slice(1);
   }
-
-  // name: line near the title, 2–4 words, letters only, not all caps company-like
-  let name = null, nameConf = "review";
-  const isNameLike = (l) =>
-    /^[\p{L}][\p{L}'.-]*(\s[\p{L}][\p{L}'.-]*){1,3}$/u.test(l) && !COMPANY_WORDS.test(l) && !TITLE_WORDS.test(l) && !ADDRESS_WORDS.test(l);
-  const candidates = [titleIdx - 1, titleIdx + 1].filter((i) => i >= 0 && i < lines.length && !used.has(i));
-  for (const i of candidates) if (isNameLike(lines[i])) { name = lines[i]; used.add(i); nameConf = "high"; break; }
-  if (!name) for (const [i, l] of lines.entries()) if (!used.has(i) && isNameLike(l)) { name = l; used.add(i); break; }
 
   // address: remaining lines with address words
   const addr = lines.filter((l, i) => !used.has(i) && (ADDRESS_WORDS.test(l) || /\d{3,}/.test(l) && /,/.test(l)));
