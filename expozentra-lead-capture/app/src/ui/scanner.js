@@ -176,7 +176,8 @@ function keepAnyQr(draft, text) {
     return "Link from the QR added as Website. Add the visitor's name, email or phone.";
   }
   if (!draft.note.includes(shown)) draft.note = draft.note ? `${draft.note}\nBadge: ${shown}` : `Badge: ${shown}`;
-  return `Badge ${shown} captured. Add the visitor's name, email or phone.`;
+  draft.info_warn = true;
+  return "Not a registered badge for this event, so no visitor details were found. The code is kept on the lead; add the visitor's name, email or phone.";
 }
 
 async function onBadge(text, { rapid }) {
@@ -426,7 +427,7 @@ export async function openReview(draft, { queueItemId = null, onSaved } = {}) {
         <button type="button" data-mode="full" class="${mode !== "quick" ? "on" : ""}" aria-pressed="${mode !== "quick"}">Full</button></div>` : "")}
       <button type="button" class="icon-btn" data-close aria-label="Close">âœ•</button>
     </header>
-    ${raw(draft.info ? html`<p class="notice">${draft.info}</p>` : "")}
+    ${raw(draft.info ? html`<p class="notice ${draft.info_warn ? "warn" : ""}">${draft.info}</p>` : "")}
     ${raw(!queueItemId && (draft.source === "qr" || draft.source === "card") ? html`<div class="rescan-bar">
       ${raw(draft.badge_payload ? html`<span class="scanned-code"><span class="muted small">Scanned code</span> <code>${draft.badge_payload.length > 120 ? draft.badge_payload.slice(0, 120) + "â€¦" : draft.badge_payload}</code></span>` : `<span class="muted small">Not the right result?</span>`)}
       <button type="button" class="btn small" id="rescan">${raw(icon("scan", 16))} ${draft.source === "card" ? "Retake card" : "Re-scan"}</button>

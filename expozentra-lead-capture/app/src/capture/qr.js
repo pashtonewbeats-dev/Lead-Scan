@@ -47,7 +47,9 @@ async function makeDetector(want = WANT) {
   if ("BarcodeDetector" in window) {
     try {
       const native = await window.BarcodeDetector.getSupportedFormats();
-      if (native.includes("qr_code")) {
+      // use the browser's own reader only if it handles both QR and barcodes;
+      // some report QR support but no 1D formats, so barcodes would never read
+      if (native.includes("qr_code") && native.includes("code_128") && native.includes("code_39")) {
         return new window.BarcodeDetector({ formats: want.filter((f) => native.includes(f)) });
       }
     } catch { /* fall through to WASM */ }
