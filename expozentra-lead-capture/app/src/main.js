@@ -182,7 +182,8 @@ async function boot() {
     lastCheck = Date.now();
     try { await refreshExhibitorConfig(); } catch { /* offline or server busy: keep the cached booth */ }
   }
-  render();
+  await render();
+  window.__ezHideBoot?.();   // first screen is up: fade out the loading splash
 }
 
 // ---------- global listeners ----------

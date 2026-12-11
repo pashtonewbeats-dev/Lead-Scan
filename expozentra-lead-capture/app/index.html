@@ -51,22 +51,35 @@
     }
   </script>
   <style>
-    /* Instant loading splash: an animated logo shown until the app's JS mounts. */
-    #app .boot-splash { position: fixed; inset: 0; z-index: 10; display: grid; place-items: center; background: #ffffff; }
-    #app .boot-splash .boot-mark { width: min(200px, 52vw); aspect-ratio: 1 / 1; transform-origin: center; animation: ez-boot 1.3s ease-in-out infinite;
-      background: var(--boot-logo, url("./images/expozentra-logo-cropped.png")) center / contain no-repeat; }
-    @keyframes ez-boot { 0%, 100% { opacity: .45; transform: scale(.95); } 50% { opacity: 1; transform: scale(1.03); } }
-    @media (prefers-color-scheme: dark) { #app .boot-splash { background: #15102e; } }
-    @media (prefers-reduced-motion: reduce) { #app .boot-splash .boot-mark { animation: none; opacity: 1; } }
+    /* Branded loading splash: a full-screen overlay shown until the app is ready.
+       The app (and scanner) load underneath; JS fades this out (boot-branding.js). */
+    #boot { position: fixed; inset: 0; z-index: 9999; display: flex; flex-direction: column;
+      align-items: center; justify-content: center; gap: 16px; background: #FFFFFF; transition: opacity .2s ease; }
+    #boot.hide { opacity: 0; pointer-events: none; }
+    #boot .boot-mark { width: min(200px, 52vw); aspect-ratio: 1 / 1; transform-origin: center;
+      background: var(--boot-logo, url("./images/expozentra-logo-cropped.png")) center / contain no-repeat;
+      animation: boot-in .5s ease-out both; }
+    #boot .boot-bar { width: 140px; height: 3px; border-radius: 999px;
+      background: linear-gradient(90deg, #00B8F0, #1F5FFF, #7A3FF0);
+      animation: boot-sweep .7s ease-in-out .3s both; }
+    #boot .boot-tag { color: #0B1B3F; font: 600 14px/1 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; letter-spacing: .1em; }
+    @keyframes boot-in { from { opacity: 0; transform: scale(.85); } to { opacity: 1; transform: scale(1); } }
+    @keyframes boot-sweep { from { clip-path: inset(0 100% 0 0); } to { clip-path: inset(0 0 0 0); } }
+    @media (prefers-reduced-motion: reduce) {
+      #boot .boot-mark, #boot .boot-tag { animation: none; opacity: 1; transform: none; }
+      #boot .boot-bar { animation: none; clip-path: inset(0 0 0 0); }
+    }
     .sr-only { position: absolute !important; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
   </style>
   <script src="/boot-branding.js"></script>
 </head>
 <body>
+  <div id="boot" aria-hidden="true">
+    <div class="boot-mark"></div>
+    <div class="boot-bar"></div>
+    <div class="boot-tag">Lead Scanning</div>
+  </div>
   <div id="app">
-    <div class="boot-splash" role="status" aria-label="Loading">
-      <div class="boot-mark"></div>
-    </div>
     <main class="boot sr-only">
       <img class="public-logo" src="./images/expozentra-logo-cropped.png" alt="ExpoZentra">
       <h1>ExpoZentra lead scanning</h1>
