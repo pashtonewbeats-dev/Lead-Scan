@@ -26,12 +26,12 @@ export async function renderScanner(root, params = {}) {
   <section class="scanner">
     <div class="ctx-card" role="note">
       <div><span class="label">Saving leads to</span>
-        <strong>${b.company_name}</strong> · Booth ${b.booth_number}${b.booth_name ? " (" + b.booth_name + ")" : ""}</div>
-      <div class="muted">${b.event_name} · ${state.user.email}</div>
+        <strong>${b.company_name}</strong> Â· Booth ${b.booth_number}${b.booth_name ? " (" + b.booth_name + ")" : ""}</div>
+      <div class="muted">${b.event_name} Â· ${state.user.email}</div>
     </div>
 
     <div class="capture-grid">
-      <button class="capture-btn primary" id="cap-qr">${raw(icon("scan", 30))}<span>Scan badge QR</span>
+      <button class="capture-btn primary" id="cap-qr">${raw(icon("scan", 30))}<span>Scan badge QR / barcode</span>
         <small>${isNative ? "Phone camera" : "Webcam or USB scanner"}</small></button>
       <button class="capture-btn" id="cap-card">${raw(icon("card", 30))}<span>Scan business card</span>
         <small>${isNative ? "Take a photo" : "Webcam or upload"}</small></button>
@@ -44,7 +44,7 @@ export async function renderScanner(root, params = {}) {
     <div id="webcam-area" class="webcam-area" hidden>
       <div class="scan-box" id="qr-cam"></div>
       <div class="row between">
-        <span class="muted" id="cam-status">Hold the badge QR in the frame</span>
+        <span class="muted" id="cam-status">Hold the badge QR or barcode in the frame, along the red line</span>
         <button class="btn" id="cam-stop">Stop camera</button>
       </div>
     </div>
@@ -100,7 +100,7 @@ export async function renderScanner(root, params = {}) {
     if (!f) return;
     const t = await scanImageFile(f).catch(() => null);
     e.target.value = "";
-    t ? handleCode(t) : toast("No QR code found in that image.", "warn");
+    t ? handleCode(t) : toast("No QR code or barcode found in that image.", "warn");
   };
 
   $("#cap-card").onclick = () => { stopWebcam(); captureCard(); };
@@ -133,7 +133,7 @@ async function renderRecent(ul) {
   const items = (await store.listItems()).slice(0, 8);
   if (!items.length) { ul.innerHTML = '<li class="muted">Nothing captured yet on this device.</li>'; return; }
   const label = {
-    pending: ["Waiting to sync", "pending"], syncing: ["Syncing…", "pending"], synced: ["Saved", "ok"],
+    pending: ["Waiting to sync", "pending"], syncing: ["Syncingâ€¦", "pending"], synced: ["Saved", "ok"],
     needs_review: ["Check duplicate", "warn"], failed: ["Needs attention", "error"], awaiting_card_review: ["Card to review", "warn"],
   };
   ul.innerHTML = items.map((it) => {
@@ -170,7 +170,7 @@ export function newDraft(source) {
  *  A link goes into Website; any other code is noted as the badge code. */
 function keepAnyQr(draft, text) {
   const t = String(text).trim();
-  const shown = t.length > 120 ? t.slice(0, 120) + "…" : t;
+  const shown = t.length > 120 ? t.slice(0, 120) + "â€¦" : t;
   if (/^https?:\/\/\S+$/i.test(t)) {
     if (!draft.contact.website) draft.contact.website = t;
     return "Link from the QR added as Website. Add the visitor's name, email or phone.";
@@ -215,7 +215,7 @@ async function onBadge(text, { rapid }) {
     const qs = (state.form?.fields ?? []).filter((f) => f.kind !== "standard" && !f.hidden);
     draft.qualification = { ...draft.qualification, needs_details: qs.length > 0, capture_mode: "rapid" };
     await saveDraft(draft);
-    toast(`Saved ${draft.contact.full_name ?? "badge"} · Booth ${state.booth.booth_number}`, "success", 1800);
+    toast(`Saved ${draft.contact.full_name ?? "badge"} Â· Booth ${state.booth.booth_number}`, "success", 1800);
     return;
   }
   openReview(draft);
@@ -231,7 +231,7 @@ async function captureCard() {
   let cam = null;
   const m = modal(`
     <h2>Scan business card</h2>
-    <div class="scan-box card" id="card-cam"><p class="muted">Starting camera…</p></div>
+    <div class="scan-box card" id="card-cam"><p class="muted">Starting cameraâ€¦</p></div>
     <div class="row between wrap gap">
       <label class="btn file-btn">Upload photo<input type="file" accept="image/*" id="card-file" hidden></label>
       <div class="row gap"><button class="btn" data-close>Cancel</button>
@@ -241,7 +241,7 @@ async function captureCard() {
     onError: (msg) => { m.el.querySelector("#card-cam").innerHTML = `<p class="muted">${esc(msg)}</p>`; },
   });
   m.el.querySelector("#card-shot").onclick = async () => {
-    if (!cam) return toast("Camera not available — upload a photo.", "warn");
+    if (!cam) return toast("Camera not available â€” upload a photo.", "warn");
     const b = await cam.capture(); m.close(); processCard(b);
   };
   m.el.querySelector("#card-file").onchange = async (e) => {
@@ -265,7 +265,7 @@ async function processCard(blob) {
     draft.allow_later = true;
     return openReview(draft);
   }
-  const busy = modal(`<div class="center"><div class="spinner"></div><p>Reading the card…</p></div>`);
+  const busy = modal(`<div class="center"><div class="spinner"></div><p>Reading the cardâ€¦</p></div>`);
   try {
     await readCardOnline(draft, blob);
   } catch (e) {
@@ -313,7 +313,7 @@ async function captureNfc() {
 }
 
 // =====================================================================
-// Review + qualify form — built from the company's lead form (form.js, database/140)
+// Review + qualify form â€” built from the company's lead form (form.js, database/140)
 // =====================================================================
 
 const STD = {   // input type + autocomplete of the standard contact fields
@@ -345,7 +345,7 @@ function questionHtml(f, v, products) {
         ${raw(opts(f).map((o) => html`<option value="${o.value}" ${String(v) === String(o.value) ? "selected" : ""}>${o.label}</option>`).join(""))}</select>`);
     case "rating":
       return wrap(html`<legend>${f.label}${raw(req)}</legend>${raw(help)}<div class="seg-choices">
-        ${raw([1, 2, 3, 4, 5].map((n) => html`<label class="chip-check"><input type="radio" name="${name}" value="${n}" ${Number(v) === n ? "checked" : ""}><span>${"★".repeat(n)}</span></label>`).join(""))}</div>`, "fieldset");
+        ${raw([1, 2, 3, 4, 5].map((n) => html`<label class="chip-check"><input type="radio" name="${name}" value="${n}" ${Number(v) === n ? "checked" : ""}><span>${"â˜…".repeat(n)}</span></label>`).join(""))}</div>`, "fieldset");
     case "long_text":
       return wrap(html`<span>${f.label}${raw(req)}</span>${raw(help)}<textarea name="${name}" rows="3">${v ?? ""}</textarea>`);
     case "number":
@@ -396,7 +396,7 @@ export function missingRequired(fields, answers) {
 }
 
 /**
- * openReview(draft, { queueItemId }) — confirm, qualify and save a capture.
+ * openReview(draft, { queueItemId }) â€” confirm, qualify and save a capture.
  * queueItemId: editing an item already on this device (from the Sync tab).
  */
 export async function openReview(draft, { queueItemId = null, onSaved } = {}) {
@@ -424,9 +424,13 @@ export async function openReview(draft, { queueItemId = null, onSaved } = {}) {
       ${raw(questions.length ? html`<div class="seg mode-seg" role="radiogroup" aria-label="Capture mode">
         <button type="button" data-mode="quick" class="${mode === "quick" ? "on" : ""}" aria-pressed="${mode === "quick"}">Quick</button>
         <button type="button" data-mode="full" class="${mode !== "quick" ? "on" : ""}" aria-pressed="${mode !== "quick"}">Full</button></div>` : "")}
-      <button type="button" class="icon-btn" data-close aria-label="Close">✕</button>
+      <button type="button" class="icon-btn" data-close aria-label="Close">âœ•</button>
     </header>
     ${raw(draft.info ? html`<p class="notice">${draft.info}</p>` : "")}
+    ${raw(!queueItemId && (draft.source === "qr" || draft.source === "card") ? html`<div class="rescan-bar">
+      ${raw(draft.badge_payload ? html`<span class="scanned-code"><span class="muted small">Scanned code</span> <code>${draft.badge_payload.length > 120 ? draft.badge_payload.slice(0, 120) + "â€¦" : draft.badge_payload}</code></span>` : `<span class="muted small">Not the right result?</span>`)}
+      <button type="button" class="btn small" id="rescan">${raw(icon("scan", 16))} ${draft.source === "card" ? "Retake card" : "Re-scan"}</button>
+    </div>` : "")}
     ${raw(draft.existing_lead ? html`<p class="notice warn">Already your lead: <strong>${draft.existing_lead.full_name ?? ""}</strong> (${draft.existing_lead.lead_code}). Saving adds this scan and fills any empty fields.</p>` : "")}
 
     <div class="review-body">
@@ -444,7 +448,7 @@ export async function openReview(draft, { queueItemId = null, onSaved } = {}) {
         <div id="q-area" ${mode === "quick" ? "hidden" : ""}>
           ${raw(questions.map((f) => questionHtml(f, q.answers?.[f.id] ?? (f.id === "product_interest" ? q.product_interest : undefined), state.products)).join(""))}
         </div>
-        ${raw(questions.length ? html`<p class="muted small" id="quick-hint" ${mode === "quick" ? "" : "hidden"}>Quick mode: the questions can be answered later from the lead (Leads › Needs details).</p>` : "")}
+        ${raw(questions.length ? html`<p class="muted small" id="quick-hint" ${mode === "quick" ? "" : "hidden"}>Quick mode: the questions can be answered later from the lead (Leads â€º Needs details).</p>` : "")}
 
         <label>Notes<textarea name="note" rows="3" placeholder="What did you discuss?">${draft.note ?? ""}</textarea></label>
 
@@ -458,7 +462,7 @@ export async function openReview(draft, { queueItemId = null, onSaved } = {}) {
     </div>
 
     <footer class="review-foot">
-      <p class="dest">Saving to <strong>${b.company_name}</strong> · Booth <strong>${b.booth_number}</strong> · ${b.event_name}</p>
+      <p class="dest">Saving to <strong>${b.company_name}</strong> Â· Booth <strong>${b.booth_number}</strong> Â· ${b.event_name}</p>
       <div class="row gap wrap">
         ${raw(draft.allow_later ? '<button type="button" class="btn" id="save-later">Save card, review later</button>' : "")}
         <button type="submit" class="btn primary" name="action" value="save">Save lead</button>
@@ -471,7 +475,7 @@ export async function openReview(draft, { queueItemId = null, onSaved } = {}) {
   const update = () => {
     applyShowIf(el, questions);
     const d = read();
-    m.el.querySelector("#score-hint").textContent = `score ${d.qualification.form_score} → ${d.auto_priority}`;
+    m.el.querySelector("#score-hint").textContent = `score ${d.qualification.form_score} â†’ ${d.auto_priority}`;
   };
   el.addEventListener("input", update);
   el.addEventListener("change", update);
@@ -485,6 +489,12 @@ export async function openReview(draft, { queueItemId = null, onSaved } = {}) {
     update();
   }));
   setTimeout(() => el.querySelector("input")?.focus(), 50);
+
+  // Re-scan: drop this capture and start the same capture again
+  m.el.querySelector("#rescan")?.addEventListener("click", () => {
+    m.close();
+    setTimeout(() => document.getElementById(draft.source === "card" ? "cap-card" : "cap-qr")?.click(), 0);
+  });
 
   m.el.querySelector("#save-later")?.addEventListener("click", async () => {
     const d = read();
@@ -502,7 +512,7 @@ export async function openReview(draft, { queueItemId = null, onSaved } = {}) {
     await saveDraft(d, { queueItemId });
     m.close();
     feedback("success");
-    toast(`Saved to Booth ${b.booth_number}${d.qualification.needs_details ? " · details to complete later" : ""}${navigator.onLine ? "" : " — will sync when online"}`, "success");
+    toast(`Saved to Booth ${b.booth_number}${d.qualification.needs_details ? " Â· details to complete later" : ""}${navigator.onLine ? "" : " â€” will sync when online"}`, "success");
     onSaved?.();
   });
   return m;
@@ -558,7 +568,7 @@ function validate(d, { mode, stdFields, questions, requireConsent }) {
   if (c.phone && !normalizePhone(c.phone, state.booth.event_settings?.default_country_code ?? "")) return "That phone number looks wrong. Include the country code.";
   if (mode !== "quick") {
     const miss = missingRequired(questions, d.qualification.answers);
-    if (miss.length) return `Answer “${miss[0].label}”, or switch to Quick and complete it later.`;
+    if (miss.length) return `Answer â€œ${miss[0].label}â€, or switch to Quick and complete it later.`;
   }
   if (requireConsent && !d.consents.data_collection) return "Tick the consent box after asking the visitor.";
   return null;

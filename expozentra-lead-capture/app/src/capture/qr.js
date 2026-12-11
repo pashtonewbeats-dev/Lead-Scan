@@ -76,8 +76,15 @@ export async function startWebcamScanner(container, onCode, { continuous = false
   let stream;
   try {
     stream = await navigator.mediaDevices.getUserMedia({
-      video: { facingMode: { ideal: "environment" }, width: { ideal: 1280 }, height: { ideal: 720 } }, audio: false,
+      // barcodes have thin bars: ask for the sharpest picture the camera has
+      video: { facingMode: { ideal: "environment" }, width: { ideal: 1920 }, height: { ideal: 1080 } }, audio: false,
     });
+    // keep refocusing (helps 1D barcodes held close to a webcam); ignored where unsupported
+    const track = stream.getVideoTracks()[0];
+    const caps = track?.getCapabilities?.() ?? {};
+    if (caps.focusMode?.includes?.("continuous")) {
+      track.applyConstraints({ advanced: [{ focusMode: "continuous" }] }).catch(() => {});
+    }
   } catch (e) {
     onError?.(e.name === "NotAllowedError" ? "Camera access was blocked. Allow it in the browser address bar." : "No camera found. Use a USB scanner or manual entry.");
     return () => {};
