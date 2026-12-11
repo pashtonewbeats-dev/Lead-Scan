@@ -1,7 +1,9 @@
 // Leads list (quick views, search, bulk actions, CSV export) and the lead page.
 // Access is enforced by the database: queries only return leads the user may see.
 import { supabase } from "../lib/supabase.js";
-import { state, isManager } from "../state.js";
+import { state, isManager, can } from "../state.js";
+import { FB, answerRows, builtInCopies } from "../form.js";
+import { readAnswers, applyShowIf, missingRequired, questionsHtml } from "./scanner.js";
 import { icon } from "./icons.js";
 import { contactButtons, bindContactLogging, openFollowUp, completeTask } from "./contact.js";
 import {
@@ -17,6 +19,7 @@ const VIEWS = [
   ["all", "All leads"],
   ["today", "Today"],
   ["hot", "Hot"],
+  ["details", "Needs details"],
   ["uncontacted", "Not contacted"],
   ["due", "Follow-up due"],
   ["mine", "Assigned to me"],
@@ -53,6 +56,7 @@ function buildQuery(select = COLS, { count = true } = {}) {
     case "today": q = q.gte("first_captured_at", startOfToday()); break;
     case "hot": q = q.eq("priority", "hot"); break;
     case "hot_new": q = q.eq("priority", "hot").eq("status", "new"); break;
+    case "details": q = q.eq("qualification->>needs_details", "true"); break;
     case "uncontacted": q = q.eq("status", "new"); break;
     case "due": q = q.lte("next_follow_up_at", endOfToday()); break;
     case "mine": q = q.eq("assigned_user_id", state.user.id); break;
@@ -82,7 +86,7 @@ export async function renderLeads(root, params = {}) {
       <div><h1>Leads</h1><p class="muted" id="lead-count">Loading…</p></div>
       <div class="row gap wrap">
         <a class="btn primary" href="#/scan">${raw(icon("scan", 18))} Scan</a>
-        <button class="btn" id="export">${raw(icon("download", 18))} Export</button>
+        ${raw(can("export") ? html`<button class="btn" id="export">${raw(icon("download", 18))} Export</button>` : "")}
       </div>
     </header>
 
@@ -113,6 +117,7 @@ export async function renderLeads(root, params = {}) {
         ${raw(Object.entries(STATUS_LABELS).map(([v, t]) => html`<option value="${v}">${t}</option>`).join(""))}</select>
       <select id="bulk-priority"><option value="">Set priority…</option><option value="hot">Hot</option><option value="warm">Warm</option><option value="cold">Cold</option></select>
       ${raw(isManager() ? '<select id="bulk-assign"><option value="">Assign to…</option></select>' : "")}
+      ${raw(can("delete_leads") ? '<button class="btn small danger" id="bulk-delete">Delete</button>' : "")}
       <button class="btn small" id="bulk-clear">Cancel</button>
     </div>
 
@@ -128,7 +133,7 @@ export async function renderLeads(root, params = {}) {
   const selected = new Set();
 
   const load = async () => {
-    const [, , col, asc] = SORTS.find(([k]) => k === f.sort) ?? SORTS[0];
+    const [, col, asc] = SORTS.find(([k]) => k === f.sort) ?? SORTS[0];
     const { data, count, error } = await buildQuery().order(col, { ascending: asc, nullsFirst: false })
       .range(f.page * PAGE, f.page * PAGE + PAGE - 1);
     const ul = $("#rows");
@@ -187,7 +192,11 @@ export async function renderLeads(root, params = {}) {
   $("#bulk-status").onchange = bulk("status", "Stage updated");
   $("#bulk-priority").onchange = bulk("priority", "Priority updated");
   if (assignSel) assignSel.onchange = bulk("assigned_user_id", "Leads assigned");
-  $("#export").onclick = exportCsv;
+  $("#export")?.addEventListener("click", exportCsv);
+  $("#bulk-delete")?.addEventListener("click", async () => {
+    if (!(await deleteLeads([...selected]))) return;
+    refresh();
+  });
 
   const unbind = bindContactLogging(root, load);
   await load();
@@ -203,7 +212,7 @@ function leadRow(l, team, checked) {
     <a class="lr-main" href="#/lead?id=${l.id}">
       <strong>${l.full_name || "Unnamed lead"}</strong>
       <span class="muted small">${[l.job_title, l.company_name, l.country].filter(Boolean).join(" · ")}</span>
-      ${raw(interest.length ? `<span class="tags">${interest.map((p) => `<span class="tag">${esc(p)}</span>`).join("")}</span>` : "")}
+      ${raw(interest.length || l.qualification?.needs_details ? `<span class="tags">${l.qualification?.needs_details ? '<span class="tag warn">Needs details</span>' : ""}${interest.map((p) => `<span class="tag">${esc(p)}</span>`).join("")}</span>` : "")}
     </a>
     <span class="lr-prio"><span class="prio-tag prio-${l.priority}">${l.priority}</span><span class="score" title="Lead score">${l.lead_score}</span></span>
     <span class="lr-stage"><span class="stage-pill st-${l.status}">${STATUS_LABELS[l.status] ?? l.status}</span>
@@ -219,7 +228,7 @@ function emptyList() {
   const msg = {
     today: "No leads captured today yet.", hot: "No hot leads yet. Mark visitors who are ready to buy as Hot.",
     uncontacted: "Every lead has been contacted. Well done.", due: "No follow-ups due today.",
-    mine: "No leads are assigned to you.", captured: "You have not captured any leads yet.", converted: "No won deals yet.",
+    mine: "No leads are assigned to you.", details: "Every lead has its details. Leads saved in Quick mode show up here.", captured: "You have not captured any leads yet.", converted: "No won deals yet.",
   }[f.view] ?? (f.q ? `Nothing matches “${f.q}”.` : "No leads yet. Start by scanning a visitor.");
   return html`<li class="empty-state">${raw(icon("leads", 36))}<h3>${msg}</h3><a class="btn primary" href="#/scan">Scan a lead</a></li>`;
 }
@@ -236,10 +245,13 @@ async function exportCsv() {
   }
   if (!rows.length) return toast("Nothing to export in this view.", "warn");
   const team = await members().catch(() => []);
-  const qs = state.questions ?? [];
+  // one column per question of the form (+ questions of older form versions that have answers), readable answers
+  const qs = (state.form?.fields ?? []).filter((x) => x.kind !== "standard");
+  const extra = new Map();
+  for (const r of rows) for (const [k, lab] of Object.entries(r.qualification?.answer_labels ?? {})) if (!qs.some((x) => x.id === k) && !extra.has(k)) extra.set(k, lab);
+  const cols = [...qs.map((x) => [x.id, x.label, x]), ...[...extra].map(([k, lab]) => [k, lab, null])];
   const headers = ["Lead ID", "Name", "Company", "Job title", "Email", "Phone", "Country", "Website", "Address", "Captured by",
-    "Source", "Priority", "Score", "Stage", "Assigned to", "Product interest", "Buying intention", "Timeline", "Budget",
-    "Decision maker", ...qs.map((q) => q.question), "Next follow-up", "Last activity", "Captured at"];
+    "Source", "Priority", "Score", "Stage", "Assigned to", ...cols.map((c) => c[1]), "Needs details", "Next follow-up", "Last activity", "Captured at"];
   const cell = (v) => {
     let s = Array.isArray(v) ? v.join("; ") : String(v ?? "");
     if (/^[=+\-@\t\r]/.test(s)) s = "'" + s;              // block spreadsheet formula injection
@@ -250,10 +262,12 @@ async function exportCsv() {
     return [
       l.lead_code, l.full_name, l.company_name, l.job_title, l.email, l.phone, l.country, l.website, l.address,
       memberName(team, l.created_by), SOURCE_LABELS[l.source] ?? l.source, l.priority, l.lead_score,
-      STATUS_LABELS[l.status] ?? l.status, memberName(team, l.assigned_user_id), q.product_interest ?? [],
-      q.purchase_intention, q.timeline, q.budget, q.decision_maker ? "Yes" : "",
-      ...qs.map((qq) => q.answers?.[qq.id] === true ? "Yes" : q.answers?.[qq.id] === false ? "" : q.answers?.[qq.id]),
-      l.next_follow_up_at, l.last_activity_at, l.first_captured_at,
+      STATUS_LABELS[l.status] ?? l.status, memberName(team, l.assigned_user_id),
+      ...cols.map(([k, , fld]) => {
+        const v = q.answers?.[k] ?? (k === "product_interest" ? q.product_interest : q[k]);
+        return FB.answerText(fld, v === true ? "yes" : v === false ? "no" : v);
+      }),
+      q.needs_details ? "Yes" : "", l.next_follow_up_at, l.last_activity_at, l.first_captured_at,
     ].map(cell).join(",");
   }));
   const blob = new Blob(["﻿" + lines.join("\r\n")], { type: "text/csv;charset=utf-8" });
@@ -292,11 +306,9 @@ export async function renderLeadDetail(root, params) {
   const doneTasks = (tasks.data ?? []).filter((t) => t.status !== "open");
   const info = (label, v) => (v ? html`<div><dt>${label}</dt><dd>${raw(v.__raw ? v.value : esc(v))}</dd></div>` : "");
   const idx = PIPELINE.indexOf(l.status);
-  const answers = (state.questions ?? []).map((qq) => {
-    const a = q.answers?.[qq.id];
-    if (a === undefined || a === null || a === "" || a === false || (Array.isArray(a) && !a.length)) return "";
-    return info(qq.question, a === true ? "Yes" : Array.isArray(a) ? a.join(", ") : String(a));
-  }).join("");
+  // answers in the form's order (the built-in questions keep their old places for leads captured before forms)
+  const shown = answerRows(q, state.form).filter(([, , fid]) => fid !== "product_interest");
+  const answers = shown.map(([label, text]) => info(label, text)).join("");
   const timeline = [
     ...(notes.data ?? []).map((n) => ({ t: n.created_at, kind: "note", text: n.note, who: n.author_user_id })),
     ...(acts.data ?? []).map((a) => ({ t: a.activity_date, kind: a.activity_type, text: a.description, who: a.performed_by })),
@@ -337,21 +349,24 @@ export async function renderLeadDetail(root, params) {
     <div class="row gap wrap stage-extra">
       ${raw(l.status === "lost" ? '<span class="stage-pill st-lost">Lost</span>' : '<button class="btn small" data-status="lost">Mark as lost</button>')}
       ${raw(l.status === "archived" ? '<button class="btn small" data-status="new">Restore lead</button>' : '<button class="btn small danger" data-status="archived">Archive</button>')}
+      ${raw(can("delete_leads") ? '<button class="btn small danger" id="d-delete">Delete</button>' : "")}
       ${raw(isManager() ? html`<label class="inline">Owner <select id="d-assign"><option value="">Unassigned</option>
         ${raw(team.map((m) => html`<option value="${m.user_id}" ${l.assigned_user_id === m.user_id ? "selected" : ""}>${m.display_name ?? m.email}</option>`).join(""))}</select></label>` : "")}
     </div>
 
     <div class="lead-grid">
       <div class="lead-col">
-        <article class="panel"><h3>${raw(icon("target", 18))} What they need</h3>
+        <article class="panel"><h3>${raw(icon("target", 18))} What they need
+            <button class="btn small" id="d-answers">${q.needs_details ? "Complete details" : "Edit answers"}</button></h3>
+          ${raw(q.needs_details ? '<p class="notice warn">Saved in Quick mode or without every required answer: complete the details while you remember the conversation.</p>' : "")}
           ${raw((q.product_interest ?? []).length ? `<div class="tags lg">${q.product_interest.map((p) => `<span class="tag">${esc(p)}</span>`).join("")}</div>` : '<p class="muted">No product interest recorded.</p>')}
           <dl>
-            ${raw(info("Buying intention", { immediate: "Ready to buy now", planned: "Planned purchase", researching: "Just researching" }[q.purchase_intention] ?? q.purchase_intention))}
-            ${raw(info("Timeline", { within_30_days: "Within 30 days", within_90_days: "Within 3 months", within_6_months: "Within 6 months", later: "Later" }[q.timeline] ?? q.timeline))}
-            ${raw(info("Budget", q.budget ? q.budget + (q.budget_confirmed ? " (confirmed)" : "") : ""))}
-            ${raw(info("Decision maker", q.decision_maker ? "Yes" : ""))}
+            ${raw(answers || ([
+              info("Buying intention", { immediate: "Ready to buy now", planned: "Planned purchase", researching: "Just researching" }[q.purchase_intention] ?? q.purchase_intention),
+              info("Timeline", { within_30_days: "Within 30 days", within_90_days: "Within 3 months", within_6_months: "Within 6 months", later: "Later" }[q.timeline] ?? q.timeline),
+              info("Budget", q.budget ? q.budget + (q.budget_confirmed ? " (confirmed)" : "") : ""),
+              info("Decision maker", q.decision_maker ? "Yes" : "")].join("")))}
             ${raw(info("Competitors", q.competitors))}
-            ${raw(answers)}
           </dl></article>
 
         <article class="panel"><h3>${raw(icon("pen", 18))} Notes and history</h3>
@@ -423,6 +438,8 @@ export async function renderLeadDetail(root, params) {
   $("#add-fu").onclick = $("#add-fu-2").onclick = () => openFollowUp(l, reload);
   $("#add-note").onclick = () => { const ta = root.querySelector("#note-form textarea"); ta.scrollIntoView({ behavior: "smooth", block: "center" }); ta.focus(); };
   $("#d-edit").onclick = () => editLead(l, reload);
+  $("#d-answers").onclick = () => editAnswers(l, reload);
+  $("#d-delete")?.addEventListener("click", async () => { if (await deleteLeads([l.id])) location.hash = "#/leads"; });
   $("#note-form").onsubmit = async (e) => {
     e.preventDefault();
     const fd = new FormData(e.target);
@@ -463,5 +480,48 @@ function editLead(l, onDone) {
     const { error } = await supabase.from("lc_leads").update(patch).eq("id", l.id);
     if (error) return toast(error.message, "error");
     m.close(); toast("Details saved", "success"); onDone();
+  };
+}
+
+/** Delete leads: they go to the bin for 30 days (Settings › Deleted leads) and are not counted anywhere meanwhile. */
+export async function deleteLeads(ids) {
+  if (!ids.length) return false;
+  if (!confirm(`Delete ${ids.length === 1 ? "this lead" : ids.length + " leads"}? ${ids.length === 1 ? "It goes" : "They go"} to Settings › Deleted leads for 30 days and can be restored there.`)) return false;
+  const { data, error } = await supabase.rpc("lc_delete_leads", { p_ids: ids, p_reason: null });
+  if (error) { toast(/lc_delete_leads|could not find/i.test(error.message) ? "Deleting needs the latest database update (140). Archive the lead instead." : error.message, "error", 6000); return false; }
+  toast(`${data} lead${data === 1 ? "" : "s"} deleted. Restore from Settings › Deleted leads within 30 days.`, "success", 5000);
+  return true;
+}
+
+/** Answer (or change) the form's questions for a lead, e.g. one saved in Quick mode. */
+function editAnswers(l, onDone) {
+  const q = l.qualification ?? {};
+  const form = state.form ?? { fields: [], settings: {} };
+  const questions = (form.fields ?? []).filter((x) => x.kind !== "standard" && !x.hidden);
+  if (!questions.length) return toast("Your lead form has no questions.", "info");
+  const val = (fid) => q.answers?.[fid] ?? (fid === "product_interest" ? q.product_interest : fid === "decision_maker" && q.decision_maker != null ? (q.decision_maker ? "yes" : "no") : q[fid]);
+  const draftLike = { qualification: { ...q, answers: Object.fromEntries(questions.map((x) => [x.id, val(x.id)]).filter(([, v]) => v != null)) } };
+  const m = modal(html`<form id="ans-form" class="review stack" novalidate><header class="review-head"><h2>${q.needs_details ? "Complete the details" : "Edit answers"}</h2>
+      <button type="button" class="icon-btn" data-close aria-label="Close">✕</button></header>
+    <p class="muted small">${l.full_name || "Unnamed lead"}${l.company_name ? " · " + l.company_name : ""}</p>
+    <div class="review-qual" id="ans-area"></div>
+    <div class="row gap end"><span class="muted small" id="ans-score"></span><button type="button" class="btn" data-close>Cancel</button><button class="btn primary">Save answers</button></div></form>`, { wide: true });
+  const el = m.el.querySelector("#ans-form");
+  m.el.querySelector("#ans-area").innerHTML = questionsHtml(questions, draftLike.qualification.answers);
+  const upd = () => { const a = applyShowIf(el, questions); const s = FB.score(form.fields, a, form.settings); m.el.querySelector("#ans-score").textContent = `score ${s.score} → ${s.priority}`; };
+  el.addEventListener("input", upd); el.addEventListener("change", upd); upd();
+  el.onsubmit = async (e) => {
+    e.preventDefault();
+    const answers = readAnswers(el, questions);
+    for (const k of Object.keys(answers)) if (answers[k] == null || answers[k] === "" || (Array.isArray(answers[k]) && !answers[k].length)) delete answers[k];
+    const miss = missingRequired(questions, answers);
+    const sc = FB.score(form.fields, answers, form.settings);
+    const labels = Object.fromEntries(questions.filter((x) => x.id in answers).map((x) => [x.id, x.label]));
+    const { error } = await supabase.rpc("lc_save_answers", { p_lead: l.id, p_answers: answers, p_labels: labels,
+      p_priority: sc.priority, p_score: sc.score, p_needs_details: miss.length > 0, p_extra: { ...builtInCopies(answers), form_score: sc.score } });
+    if (error) return toast(/lc_save_answers|could not find/i.test(error.message) ? "Saving answers needs the latest database update (140)." : error.message, "error", 6000);
+    m.close();
+    toast(miss.length ? `Saved. Still to answer: ${miss.map((x) => x.label).join(", ")}` : "Details complete", miss.length ? "info" : "success", 5000);
+    onDone();
   };
 }

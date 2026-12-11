@@ -1,6 +1,6 @@
 import { supabase } from "../lib/supabase.js";
 import { isNative } from "../lib/platform.js";
-import { state, selectBooth, joinWithCode, loadSession, signOut } from "../state.js";
+import { state, selectBooth, joinWithCode, loadSession, signOut, accessMessage } from "../state.js";
 import { scanNative, startWebcamScanner } from "../capture/qr.js";
 import { html, raw, $, toast, modal, fmtDate, debounce } from "./dom.js";
 import { openEventDashboard } from "./organizer.js";
@@ -92,11 +92,11 @@ export async function renderBoothPicker(root, { onDone }) {
     if (btn) btn.disabled = true;
     try {
       const { data: boothId, error } = await supabase.rpc("lc_ensure_booth", { p_company: companyId });
-      if (error) throw new Error(error.message);
+      if (error) throw new Error(accessMessage(error.message));
       await selectBooth(boothId);
       onDone();
     } catch (err) {
-      toast(err.message, "error", 5000);
+      toast(accessMessage(err.message), "error", 7000);
       if (btn) btn.disabled = false;
     }
   };
@@ -120,15 +120,26 @@ export async function renderBoothPicker(root, { onDone }) {
   };
 
   // ---- company memberships ----
-  const [{ data: companies, error: cErr }, { data: events, error: eErr }] = await Promise.all([
+  const [{ data: companies, error: cErr }, { data: events, error: eErr }, { data: closed }] = await Promise.all([
     supabase.rpc("lc_my_companies"),
     supabase.rpc("lc_my_organizer_events"),
+    // companies at events where the organizer has lead scanning switched off (database/141; ignored if not installed)
+    supabase.rpc("lc_my_closed_companies").then((r) => r, () => ({ data: [] })),
   ]);
   const roleLabel = { exhibitor_admin: "Admin", sales_manager: "Sales manager", booth_staff: "Staff" };
   const mine = $("#my-companies");
+  const locked = (closed ?? []).filter((c) => !(companies ?? []).some((o) => o.company_id === c.company_id));
+  const lockedHtml = locked.length ? html`<div class="booth-list">${raw(locked.map((c) => html`
+      <button class="booth-item" data-locked="${c.event_name}" aria-disabled="true" style="opacity:.6">
+        <strong>${c.company_name}</strong>
+        <span>${c.event_name}${c.start_date ? " · " + fmtDate(c.start_date, false) : ""}</span>
+        <span class="muted">No access: lead scanning is off for this event</span>
+      </button>`).join(""))}</div>` : "";
   if (cErr) mine.innerHTML = html`<p class="error">${cErr.message}</p>`;
   else if (!companies?.length) {
-    mine.innerHTML = events?.length ? "" : html`<p class="muted">Your account is not linked to a company at an open event.
+    mine.innerHTML = locked.length
+      ? html`<p class="error">You don't have access: lead scanning is not available for your event.</p>${raw(lockedHtml)}`
+      : events?.length ? "" : html`<p class="muted">Your account is not linked to a company at an open event.
       Ask the organizer to add <strong>${state.user?.email ?? ""}</strong> as a company user in the portal, or scan a booth QR.</p>`;
   } else {
     mine.innerHTML = html`<div class="booth-list">${raw(companies.map((c) => html`
@@ -136,9 +147,14 @@ export async function renderBoothPicker(root, { onDone }) {
         <strong>${c.company_name}</strong>
         <span>${c.event_name}${c.start_date ? " · " + fmtDate(c.start_date, false) : ""}</span>
         <span class="muted">${roleLabel[c.role] ?? c.role}</span>
-      </button>`).join(""))}</div>`;
-    mine.onclick = (e) => { const b = e.target.closest("[data-company]"); if (b) openCompany(Number(b.dataset.company), b); };
+      </button>`).join(""))}</div>${raw(lockedHtml)}`;
   }
+  mine.onclick = (e) => {
+    const b = e.target.closest("[data-company]");
+    if (b) return openCompany(Number(b.dataset.company), b);
+    const l = e.target.closest("[data-locked]");
+    if (l) toast(`You don't have access: lead scanning is not available for ${l.dataset.locked}.`, "warn", 6000);
+  };
 
   // ---- organizer events ----
   if (eErr || !events?.length) return;

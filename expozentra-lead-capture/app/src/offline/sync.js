@@ -80,6 +80,7 @@ async function sendOne(item) {
     contact: d.contact,
     qualification: d.qualification,
     priority: d.priority ?? null,
+    lead_score: d.lead_score ?? null,
     note: d.note ?? null,
     consents: d.consents ?? [],
     attachments,
@@ -94,6 +95,18 @@ async function sendOne(item) {
   }
   if (res.status === "in_progress") throw new ApiError(409, "in_progress", res.message, res);
 
+  // The form's answers, score and "needs details" are stored exactly as captured (database/140 lc_save_answers),
+  // whatever the server's own scoring did. A new lead only: an extra scan of an existing lead keeps that lead's answers.
+  const leadId = res.lead?.id ?? res.lead_id;
+  const q = d.qualification ?? {};
+  if (leadId && q.answers && res.status !== "updated") {
+    const { error } = await supabase.rpc("lc_save_answers", {
+      p_lead: leadId, p_answers: q.answers, p_labels: q.answer_labels ?? null,
+      p_priority: d.priority ?? null, p_score: q.form_score ?? null, p_needs_details: !!q.needs_details,
+      p_extra: { form: q.form ?? null, capture_mode: q.capture_mode ?? null, form_score: q.form_score ?? null },
+    });
+    if (error && !/lc_save_answers|schema cache|could not find/i.test(error.message)) console.warn("answers not stored", error.message);
+  }
   await updateItem(item.id, { status: "synced", last_error: null, data: { result: res } });
   for (const f of d.files ?? []) await store.deleteFile(f.file_id); // free space on the device
   emit("synced", { id: item.id, res });

@@ -1,0 +1,6 @@
+Do not deploy these functions.
+
+Your Supabase project already runs the November versions of submit-lead, resolve-badge, join-booth and ocr-card
+(from the ExpoZentra-update package, database/93). The scanner app works with those.
+
+This folder is only here because the app's build reads _shared/lead-core.js (vite.config.js: "@shared").

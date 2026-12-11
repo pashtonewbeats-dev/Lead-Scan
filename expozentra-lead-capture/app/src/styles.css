@@ -541,3 +541,25 @@ legend { font-size: .85rem; color: var(--muted); padding: 0 .25rem; }
   .scan-box { aspect-ratio: 3 / 4; max-height: 60vh; }
   .scan-frame { inset: 25% 12%; }
 }
+
+/* ---- Lead form (database/140): Quick / Full, questions from the form, required marks ---- */
+.req { color: #c0392b; font-style: normal; margin-left: .15rem; }
+.review-head { gap: .6rem; }
+.review-head h2 { flex: 1; }
+.mode-seg button { font: inherit; font-weight: 600; font-size: .85rem; border: 0; background: transparent; color: var(--muted); padding: .32rem .8rem; border-radius: 7px; cursor: pointer; }
+.mode-seg button.on { background: var(--surface); color: var(--ink); box-shadow: 0 1px 3px rgba(0,0,0,.12); }
+.qf { display: flex; flex-direction: column; gap: .35rem; margin-bottom: .2rem; }
+fieldset.qf { border: 0; padding: 0; margin: 0 0 .2rem; }
+fieldset.qf legend { font-weight: 600; font-size: .9rem; margin-bottom: .35rem; padding: 0; }
+fieldset.qf.chips-field { display: flex; flex-wrap: wrap; gap: .4rem; }
+.seg-choices { display: flex; flex-wrap: wrap; gap: .4rem; }
+.qf[hidden] { display: none !important; }
+#q-area { display: flex; flex-direction: column; gap: .75rem; }
+#q-area[hidden] { display: none; }
+.tag.warn { background: var(--warm-tint); color: #6a4300; }
+.panel h3 .btn.small { margin-left: auto; }
+.panel h3 { display: flex; align-items: center; gap: .4rem; }
+.feats li { padding: .12rem 0; }
+#lead-form-box .lfb-prev { max-height: 70vh; }
+fieldset.qf.chips-field { flex-direction: row; align-items: center; }
+fieldset.qf.chips-field > legend, fieldset.qf.chips-field > small { flex-basis: 100%; }

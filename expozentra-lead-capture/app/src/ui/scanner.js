@@ -10,7 +10,8 @@ import { readOnce, nfcSupported } from "../capture/nfc.js";
 import * as sync from "../offline/sync.js";
 import * as store from "../offline/store.js";
 import { supabase } from "../lib/supabase.js";
-import { parseContactPayload, BOOTH_JOIN_PREFIX, scoreLead, uuidv4, isValidEmail, normalizePhone } from "@shared/lead-core.js";
+import { parseContactPayload, BOOTH_JOIN_PREFIX, uuidv4, isValidEmail, normalizePhone } from "@shared/lead-core.js";
+import { FB, builtInCopies } from "../form.js";
 import { html, raw, esc, $, $$, toast, modal, fmtDate } from "./dom.js";
 import { icon } from "./icons.js";
 
@@ -196,6 +197,8 @@ async function onBadge(text, { rapid }) {
   if (rapid) {
     draft.consents = { data_collection: true };
     draft.consent_method = "verbal_at_booth_rapid";
+    const qs = (state.form?.fields ?? []).filter((f) => f.kind !== "standard" && !f.hidden);
+    draft.qualification = { ...draft.qualification, needs_details: qs.length > 0, capture_mode: "rapid" };
     await saveDraft(draft);
     toast(`Saved ${draft.contact.full_name ?? "badge"} · Booth ${state.booth.booth_number}`, "success", 1800);
     return;
@@ -295,52 +298,117 @@ async function captureNfc() {
 }
 
 // =====================================================================
-// Review + qualify form
+// Review + qualify form — built from the company's lead form (form.js, database/140)
 // =====================================================================
 
-const FIELDS = [
-  ["full_name", "Full name", "text", "name"],
-  ["company_name", "Company", "text", "organization"],
-  ["job_title", "Job title", "text", "organization-title"],
-  ["email", "Email", "email", "email"],
-  ["phone", "Phone", "tel", "tel"],
-  ["website", "Website", "url", "url"],
-  ["country", "Country", "text", "country-name"],
-  ["address", "Address", "text", "street-address"],
-];
+const STD = {   // input type + autocomplete of the standard contact fields
+  full_name: ["text", "name"], company_name: ["text", "organization"], job_title: ["text", "organization-title"],
+  email: ["email", "email"], phone: ["tel", "tel"], website: ["url", "url"], country: ["text", "country-name"], address: ["text", "street-address"],
+};
+const MODE_KEY = "capture_mode";
+const opts = (f) => (f.type === "yes_no" ? [{ value: "yes", label: "Yes" }, { value: "no", label: "No" }] : f.options ?? []);
+
+function questionHtml(f, v, products) {
+  const name = `qa_${f.id}`, req = f.required ? '<i class="req">*</i>' : "", help = f.help ? html`<small class="muted">${f.help}</small>` : "";
+  const cond = f.show_if?.field ? `data-showif="${esc(f.show_if.field)}" data-showin="${esc(JSON.stringify(f.show_if.in ?? []))}"` : "";
+  const wrap = (inner, tag = "label") => `<${tag} class="qf ${tag === "fieldset" ? "chips-field" : ""}" data-field="${esc(f.id)}" ${cond}>${inner}</${tag}>`;
+  const list = (vals) => (Array.isArray(vals) ? vals.map(String) : vals == null || vals === "" ? [] : [String(vals)]);
+  switch (f.type) {
+    case "single": case "yes_no": {
+      const cur = v === true ? "yes" : v === false ? "no" : v;
+      return wrap(html`<legend>${f.label}${raw(req)}</legend>${raw(help)}<div class="seg-choices">
+        ${raw(opts(f).map((o) => html`<label class="chip-check"><input type="radio" name="${name}" value="${o.value}" ${String(cur) === String(o.value) ? "checked" : ""}><span>${o.label}</span></label>`).join(""))}</div>`, "fieldset");
+    }
+    case "multi": case "product": {
+      const items = f.type === "product" ? [...new Set([...(products ?? []), ...list(v)])].map((p) => ({ value: p, label: p })) : opts(f);
+      if (f.type === "product" && !items.length) return wrap(html`<span>${f.label}${raw(req)}</span>${raw(help)}<input name="${name}_text" placeholder="e.g. Solar inverters, 10 kW" value="${list(v).join(", ")}">`);
+      return wrap(html`<legend>${f.label}${raw(req)}</legend>${raw(help)}
+        ${raw(items.map((o) => html`<label class="chip-check"><input type="checkbox" name="${name}" value="${o.value}" ${list(v).includes(String(o.value)) ? "checked" : ""}><span>${o.label}</span></label>`).join(""))}`, "fieldset");
+    }
+    case "dropdown":
+      return wrap(html`<span>${f.label}${raw(req)}</span>${raw(help)}<select name="${name}"><option value=""></option>
+        ${raw(opts(f).map((o) => html`<option value="${o.value}" ${String(v) === String(o.value) ? "selected" : ""}>${o.label}</option>`).join(""))}</select>`);
+    case "rating":
+      return wrap(html`<legend>${f.label}${raw(req)}</legend>${raw(help)}<div class="seg-choices">
+        ${raw([1, 2, 3, 4, 5].map((n) => html`<label class="chip-check"><input type="radio" name="${name}" value="${n}" ${Number(v) === n ? "checked" : ""}><span>${"★".repeat(n)}</span></label>`).join(""))}</div>`, "fieldset");
+    case "long_text":
+      return wrap(html`<span>${f.label}${raw(req)}</span>${raw(help)}<textarea name="${name}" rows="3">${v ?? ""}</textarea>`);
+    case "number":
+      return wrap(html`<span>${f.label}${raw(req)}</span>${raw(help)}<input name="${name}" type="number" inputmode="decimal" value="${v ?? ""}">`);
+    case "date":
+      return wrap(html`<span>${f.label}${raw(req)}</span>${raw(help)}<input name="${name}" type="date" value="${v ?? ""}">`);
+    default:
+      return wrap(html`<span>${f.label}${raw(req)}</span>${raw(help)}<input name="${name}" value="${v ?? ""}">`);
+  }
+}
+
+/** The questions of a form as HTML (the capture form and "Complete details" use the same). */
+export function questionsHtml(questions, answers) {
+  return questions.map((f) => questionHtml(f, answers?.[f.id], state.products)).join("");
+}
+
+/** Read the answers of the questions in a form element. */
+export function readAnswers(form, fields) {
+  const fd = new FormData(form), answers = {};
+  for (const f of fields) {
+    if (f.kind === "standard" || f.hidden) continue;
+    const name = `qa_${f.id}`;
+    if (f.type === "multi" || f.type === "product") {
+      const vals = fd.getAll(name).map(String);
+      const txt = (fd.get(`${name}_text`) ?? "").toString();
+      answers[f.id] = vals.length ? vals : txt.split(",").map((s) => s.trim()).filter(Boolean);
+    } else if (f.type === "rating") { const n = Number(fd.get(name)); answers[f.id] = n || null; }
+    else if (f.type === "number") { const t = (fd.get(name) ?? "").toString().trim(); answers[f.id] = t === "" ? null : Number(t); }
+    else { const t = (fd.get(name) ?? "").toString().trim(); answers[f.id] = t || null; }
+  }
+  return answers;
+}
+const isEmpty = (v) => v == null || v === "" || (Array.isArray(v) && !v.length);
+
+/** Show / hide the questions with a show-if rule, for the answers now in the form. */
+export function applyShowIf(form, fields) {
+  const answers = readAnswers(form, fields);
+  for (const el of form.querySelectorAll("[data-showif]")) {
+    const f = fields.find((x) => x.id === el.dataset.field);
+    el.hidden = !FB.visible(f, answers);
+  }
+  return answers;
+}
+
+/** Questions of the form that are required, visible and still empty. */
+export function missingRequired(fields, answers) {
+  return fields.filter((f) => f.kind !== "standard" && f.required && FB.visible(f, answers) && isEmpty(answers[f.id]));
+}
 
 /**
  * openReview(draft, { queueItemId }) — confirm, qualify and save a capture.
  * queueItemId: editing an item already on this device (from the Sync tab).
  */
-export function openReview(draft, { queueItemId = null, onSaved } = {}) {
-  const b = state.booth;
+export async function openReview(draft, { queueItemId = null, onSaved } = {}) {
+  const b = state.booth, form = state.form ?? { fields: [], settings: {} };
+  const fields = form.fields ?? [], settings = form.settings ?? {};
   const q = draft.qualification ?? {};
-  const products = [...new Set([...(state.products ?? []), ...(q.product_interest ?? [])])];
+  const saved = await store.getMeta(MODE_KEY);
+  let mode = draft.mode ?? saved ?? settings.mode ?? "full";
+  const stdFields = fields.filter((f) => f.kind === "standard" && !f.hidden);
+  const questions = fields.filter((f) => f.kind !== "standard" && !f.hidden);
+  const requireConsent = form.require_consent ?? true;
 
-  const field = ([k, label, type, ac]) => {
-    const conf = draft.confidence?.[k];
+  const stdHtml = (f) => {
+    const [type, ac] = STD[f.key] ?? ["text", "off"];
+    const conf = draft.confidence?.[f.key];
     const cls = conf === "high" ? "conf-high" : conf === "review" ? "conf-review" : conf === "missing" ? "conf-missing" : "";
-    return html`<label class="${cls}">${label}${raw(conf ? `<em class="conf-tag">${conf === "high" ? "looks right" : conf === "review" ? "check" : "not found"}</em>` : "")}
-      <input name="${k}" type="${type}" autocomplete="${ac}" value="${draft.contact?.[k] ?? ""}"></label>`;
-  };
-
-  const question = (qq) => {
-    const v = q.answers?.[qq.id];
-    const opts = Array.isArray(qq.options) ? qq.options : [];
-    if (qq.type === "single_choice") return html`<label>${qq.question}<select name="qa_${qq.id}"><option value=""></option>
-      ${opts.map((o) => raw(html`<option ${v === o ? "selected" : ""}>${o}</option>`))}</select></label>`;
-    if (qq.type === "multi_choice") return html`<fieldset class="chips-field"><legend>${qq.question}</legend>
-      ${opts.map((o) => raw(html`<label class="chip-check"><input type="checkbox" name="qa_${qq.id}" value="${o}" ${(v ?? []).includes(o) ? "checked" : ""}><span>${o}</span></label>`))}</fieldset>`;
-    if (qq.type === "boolean") return html`<label class="check"><input type="checkbox" name="qa_${qq.id}" ${v === true ? "checked" : ""}> ${qq.question}</label>`;
-    if (qq.type === "rating") return html`<label>${qq.question}<input type="range" min="1" max="5" name="qa_${qq.id}" value="${v ?? 3}"></label>`;
-    return html`<label>${qq.question}<input name="qa_${qq.id}" value="${v ?? ""}"></label>`;
+    return html`<label class="${cls}"><span>${f.label}${raw(f.required ? '<i class="req">*</i>' : "")}</span>${raw(conf ? `<em class="conf-tag">${conf === "high" ? "looks right" : conf === "review" ? "check" : "not found"}</em>` : "")}
+      <input name="${f.key}" type="${type}" autocomplete="${ac}" value="${draft.contact?.[f.key] ?? ""}"></label>`;
   };
 
   const m = modal(html`
   <form class="review" id="review-form" novalidate>
     <header class="review-head">
       <h2>${raw({ qr: "Badge scan", card: "Business card", nfc: "NFC card", manual: "New lead", kiosk: "Kiosk" }[draft.source] ?? "Lead")}</h2>
+      ${raw(questions.length ? html`<div class="seg mode-seg" role="radiogroup" aria-label="Capture mode">
+        <button type="button" data-mode="quick" class="${mode === "quick" ? "on" : ""}" aria-pressed="${mode === "quick"}">Quick</button>
+        <button type="button" data-mode="full" class="${mode !== "quick" ? "on" : ""}" aria-pressed="${mode !== "quick"}">Full</button></div>` : "")}
       <button type="button" class="icon-btn" data-close aria-label="Close">✕</button>
     </header>
     ${raw(draft.info ? html`<p class="notice">${draft.info}</p>` : "")}
@@ -349,7 +417,7 @@ export function openReview(draft, { queueItemId = null, onSaved } = {}) {
     <div class="review-body">
       <section class="review-contact">
         ${raw(draft.preview ? html`<img class="card-preview" src="${draft.preview}" alt="Business card photo">` : "")}
-        <div class="grid2">${raw(FIELDS.map(field).join(""))}</div>
+        <div class="grid2">${raw(stdFields.map(stdHtml).join(""))}</div>
       </section>
 
       <section class="review-qual">
@@ -358,34 +426,16 @@ export function openReview(draft, { queueItemId = null, onSaved } = {}) {
           <label class="prio prio-auto"><input type="radio" name="priority" value="" ${!draft.priority ? "checked" : ""}><span>Auto</span></label>
         </fieldset>
 
-        ${raw(products.length ? html`<fieldset class="chips-field"><legend>Product interest</legend>
-          ${raw(products.map((p) => html`<label class="chip-check"><input type="checkbox" name="product_interest" value="${p}" ${(q.product_interest ?? []).includes(p) ? "checked" : ""}><span>${p}</span></label>`).join(""))}
-        </fieldset>` : html`<label>Product interest<input name="product_interest_text" placeholder="e.g. Solar inverters, 10 kW" value="${(q.product_interest ?? []).join(", ")}"></label>`)}
-
-        <div class="grid2">
-          <label>Buying intention<select name="purchase_intention">
-            ${raw([["", ""], ["immediate", "Ready to buy now"], ["planned", "Planned purchase"], ["researching", "Just researching"]]
-              .map(([v, t]) => html`<option value="${v}" ${q.purchase_intention === v ? "selected" : ""}>${t}</option>`).join(""))}
-          </select></label>
-          <label>Timeline<select name="timeline">
-            ${raw([["", ""], ["within_30_days", "Within 30 days"], ["within_90_days", "Within 3 months"], ["within_6_months", "Within 6 months"], ["later", "Later"]]
-              .map(([v, t]) => html`<option value="${v}" ${q.timeline === v ? "selected" : ""}>${t}</option>`).join(""))}
-          </select></label>
-          <label>Budget<input name="budget" value="${q.budget ?? ""}" placeholder="e.g. USD 20–50k"></label>
-          <label>Competitors<input name="competitors" value="${q.competitors ?? ""}"></label>
+        <div id="q-area" ${mode === "quick" ? "hidden" : ""}>
+          ${raw(questions.map((f) => questionHtml(f, q.answers?.[f.id] ?? (f.id === "product_interest" ? q.product_interest : undefined), state.products)).join(""))}
         </div>
-        <div class="row gap wrap">
-          <label class="check"><input type="checkbox" name="decision_maker" ${q.decision_maker ? "checked" : ""}> Decision maker</label>
-          <label class="check"><input type="checkbox" name="budget_confirmed" ${q.budget_confirmed ? "checked" : ""}> Budget confirmed</label>
-        </div>
-
-        ${raw((state.questions ?? []).map(question).join(""))}
+        ${raw(questions.length ? html`<p class="muted small" id="quick-hint" ${mode === "quick" ? "" : "hidden"}>Quick mode: the questions can be answered later from the lead (Leads › Needs details).</p>` : "")}
 
         <label>Notes<textarea name="note" rows="3" placeholder="What did you discuss?">${draft.note ?? ""}</textarea></label>
 
         <fieldset class="consent"><legend>Visitor consent</legend>
           <label class="check"><input type="checkbox" name="c_data_collection" ${draft.consents?.data_collection ? "checked" : ""}>
-            <strong>Visitor agreed to share these details with ${b.company_name}</strong></label>
+            <strong>${form.consent_text || `Visitor agreed to share these details with ${b.company_name}`}</strong>${raw(requireConsent ? '<i class="req">*</i>' : "")}</label>
           <label class="check"><input type="checkbox" name="c_email_marketing" ${draft.consents?.email_marketing ? "checked" : ""}> OK to send marketing emails</label>
           <label class="check"><input type="checkbox" name="c_whatsapp" ${draft.consents?.whatsapp ? "checked" : ""}> OK to contact on WhatsApp</label>
         </fieldset>
@@ -401,17 +451,25 @@ export function openReview(draft, { queueItemId = null, onSaved } = {}) {
     </footer>
   </form>`, { wide: true });
 
-  const form = m.el.querySelector("#review-form");
-  const read = () => readForm(form, draft);
-
-  const updateScore = () => {
+  const el = m.el.querySelector("#review-form");
+  const read = () => readForm(el, draft, mode);
+  const update = () => {
+    applyShowIf(el, questions);
     const d = read();
-    const s = scoreLead(d.qualification, state.questions ?? [], state.scoring ?? undefined);
-    m.el.querySelector("#score-hint").textContent = `score ${s.score} → ${s.priority}`;
+    m.el.querySelector("#score-hint").textContent = `score ${d.qualification.form_score} → ${d.auto_priority}`;
   };
-  form.addEventListener("input", updateScore);
-  updateScore();
-  setTimeout(() => form.querySelector('input[name="full_name"]')?.focus(), 50);
+  el.addEventListener("input", update);
+  el.addEventListener("change", update);
+  update();
+  m.el.querySelectorAll("[data-mode]").forEach((btn) => btn.addEventListener("click", async () => {
+    mode = btn.dataset.mode;
+    await store.setMeta(MODE_KEY, mode);
+    m.el.querySelector("#q-area").hidden = mode === "quick";
+    const qh = m.el.querySelector("#quick-hint"); if (qh) qh.hidden = mode !== "quick";
+    m.el.querySelectorAll("[data-mode]").forEach((x) => { x.classList.toggle("on", x === btn); x.setAttribute("aria-pressed", String(x === btn)); });
+    update();
+  }));
+  setTimeout(() => el.querySelector("input")?.focus(), 50);
 
   m.el.querySelector("#save-later")?.addEventListener("click", async () => {
     const d = read();
@@ -420,48 +478,53 @@ export function openReview(draft, { queueItemId = null, onSaved } = {}) {
     toast("Card saved on this device. Review it in the Sync tab when online.", "info");
   });
 
-  form.addEventListener("submit", async (e) => {
+  el.addEventListener("submit", async (e) => {
     e.preventDefault();
     const d = read();
-    const err = validate(d);
+    const err = validate(d, { mode, stdFields, questions, requireConsent });
     if (err) { toast(err, "error"); return; }
-    form.querySelector('[type="submit"]').disabled = true;
+    el.querySelector('[type="submit"]').disabled = true;
     await saveDraft(d, { queueItemId });
     m.close();
     feedback("success");
-    toast(`Saved to Booth ${b.booth_number}${navigator.onLine ? "" : " — will sync when online"}`, "success");
+    toast(`Saved to Booth ${b.booth_number}${d.qualification.needs_details ? " · details to complete later" : ""}${navigator.onLine ? "" : " — will sync when online"}`, "success");
     onSaved?.();
   });
   return m;
 }
 
-function readForm(form, draft) {
-  const f = new FormData(form);
-  const contact = {};
-  for (const [k] of FIELDS) contact[k] = (f.get(k) ?? "").toString().trim();
-  const pi = f.getAll("product_interest").map(String);
-  const piText = (f.get("product_interest_text") ?? "").toString();
-  const answers = {};
-  for (const qq of state.questions ?? []) {
-    const name = `qa_${qq.id}`;
-    if (qq.type === "multi_choice") answers[qq.id] = f.getAll(name).map(String);
-    else if (qq.type === "boolean") answers[qq.id] = f.get(name) === "on";
-    else if (qq.type === "rating") answers[qq.id] = Number(f.get(name));
-    else answers[qq.id] = (f.get(name) ?? "").toString();
-  }
+function readForm(el, draft, mode) {
+  const f = new FormData(el);
+  const form = state.form ?? { fields: [], settings: {} };
+  const fields = form.fields ?? [];
+  const questions = fields.filter((x) => x.kind !== "standard" && !x.hidden);
+  const contact = { ...(draft.contact ?? {}) };
+  for (const x of fields.filter((x) => x.kind === "standard" && !x.hidden)) contact[x.key] = (f.get(x.key) ?? "").toString().trim();
+  const prior = draft.qualification?.answers ?? {};
+  // Quick mode hides the questions but keeps whatever was already answered
+  const answers = { ...prior, ...readAnswers(el, questions) };
+  for (const k of Object.keys(answers)) if (isEmpty(answers[k])) delete answers[k];
+  const labels = Object.fromEntries(questions.filter((x) => x.id in answers).map((x) => [x.id, x.label]));
+  const sc = FB.score(fields, answers, form.settings);
+  const answeredAny = questions.some((x) => x.id in answers);
+  const needs = questions.length > 0 && (missingRequired(questions, answers).length > 0 || (mode === "quick" && !answeredAny));
+  const chosen = f.get("priority") || null;
   return {
     ...draft,
+    mode,
     contact,
-    priority: (f.get("priority") || null),
+    priority: chosen || sc.priority,
+    priority_chosen: !!chosen,
+    auto_priority: sc.priority,
     qualification: {
-      product_interest: pi.length ? pi : piText.split(",").map((s) => s.trim()).filter(Boolean),
-      purchase_intention: f.get("purchase_intention") || null,
-      timeline: f.get("timeline") || null,
-      budget: f.get("budget") || null,
-      competitors: f.get("competitors") || null,
-      decision_maker: f.get("decision_maker") === "on",
-      budget_confirmed: f.get("budget_confirmed") === "on",
+      ...(draft.qualification ?? {}),
+      ...builtInCopies(answers),
       answers,
+      answer_labels: { ...(draft.qualification?.answer_labels ?? {}), ...labels },
+      form: { org_version: form.org_version ?? null, company_version: form.company_version ?? null },
+      form_score: sc.score,
+      needs_details: needs,
+      capture_mode: mode,
     },
     note: (f.get("note") ?? "").toString().trim(),
     consents: {
@@ -472,12 +535,17 @@ function readForm(form, draft) {
   };
 }
 
-function validate(d) {
+function validate(d, { mode, stdFields, questions, requireConsent }) {
   const c = d.contact;
   if (!d.badge_payload && !c.full_name && !c.email && !c.phone) return "Add at least a name, email or phone.";
+  for (const f of stdFields) if (f.required && !c[f.key]) return `${f.label} is required.`;
   if (c.email && !isValidEmail(c.email)) return "That email address looks wrong.";
   if (c.phone && !normalizePhone(c.phone, state.booth.event_settings?.default_country_code ?? "")) return "That phone number looks wrong. Include the country code.";
-  if (!d.consents.data_collection) return "Tick the consent box after asking the visitor.";
+  if (mode !== "quick") {
+    const miss = missingRequired(questions, d.qualification.answers);
+    if (miss.length) return `Answer “${miss[0].label}”, or switch to Quick and complete it later.`;
+  }
+  if (requireConsent && !d.consents.data_collection) return "Tick the consent box after asking the visitor.";
   return null;
 }
 
@@ -503,6 +571,7 @@ export async function saveDraft(d, { status = "pending", queueItemId = null } = 
     confidence: d.confidence,
     qualification: d.qualification,
     priority: d.priority,
+    lead_score: d.qualification?.form_score ?? null,
     note: d.note || null,
     consents,
     consent_flags: d.consents,

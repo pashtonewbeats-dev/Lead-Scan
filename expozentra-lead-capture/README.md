@@ -1,10 +1,11 @@
 # Expozentra Lead Capture — Desktop, Android & iOS
 
-> **December 2026 update (v4): exhibitor dashboard.** New Home dashboard, Follow-ups page, one-tap call/WhatsApp/email
-> with a ready thank-you message, quick views on Leads, a sales-stage track on each lead, and self-service booth setup
-> (products, questions, daily goal, message). Already installed? Run `supabase/UPDATE_dashboard.sql` once in the SQL
-> Editor, copy `app/src` over yours (keep `app/.env`), then `npm run build` and upload `app/dist`. New install: use
-> `supabase/INSTALL_lead_capture.sql`. No new packages or server functions.
+> **10 December 2026 — Lead Scanning Pro (v5).** Plans per company, organizer rules, the lead form (organizer default +
+> each company's own form, Quick / Full capture, required questions, show/hide rules, consent text), "Needs details",
+> deleted-leads bin, device limits per plan. The database is `database/140-lead-scanning-pro.sql` in the ExpoZentra
+> portal folder (run once, after 93). See INSTALL-LEAD-SCANNING-PRO.md in the package.
+> **The server functions in `supabase/functions` are NOT to be deployed again**: the November functions on your
+> Supabase stay as they are (this app works with them). The folder is here only because the app uses `_shared/lead-core.js`.
 
 One codebase for:
 

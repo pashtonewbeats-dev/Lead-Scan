@@ -1,7 +1,7 @@
 import "./styles.css";
 import { supabase } from "./lib/supabase.js";
 import { platform } from "./lib/platform.js";
-import { state, loadSession } from "./state.js";
+import { state, loadSession, refreshExhibitorConfig, leaveBooth, signOut } from "./state.js";
 import * as sync from "./offline/sync.js";
 import { html, raw, esc, toast, $ } from "./ui/dom.js";
 import { renderLogin, renderBoothPicker } from "./ui/auth.js";
@@ -55,6 +55,7 @@ async function render() {
     keep(await renderBoothPicker(app, { onDone: () => { if (location.hash !== "#/home") go("home"); else render(); } }));
     return;
   }
+  if (state.booth.blocked) { renderNoAccess(); return; }
 
   const { route, params } = parseHash();
   const view = routes[route] ?? renderHome;
@@ -103,6 +104,44 @@ function shell(active) {
   </div>`;
 }
 
+/** Lead scanning is off for this event (or the booth/company access is gone): no scanning, only this message. */
+function renderNoAccess() {
+  const b = state.booth;
+  app.innerHTML = html`
+  <section class="auth">
+    <div class="auth-card">
+      <h1>You don't have access</h1>
+      <p>${b.blocked}</p>
+      <p class="muted small">${b.company_name ?? ""}${b.event_name ? " · " + b.event_name : ""}</p>
+      <p class="muted small">Leads already captured on this device stay saved here and are sent as soon as lead scanning is switched on again for this event.</p>
+      <div class="stack">
+        <button class="btn primary" id="na-retry">Check again</button>
+        <button class="btn" id="na-other">Choose another company</button>
+      </div>
+      <p class="muted small">Signed in as ${state.user?.email ?? ""} · <a href="#" id="na-logout">Sign out</a></p>
+    </div>
+  </section>`;
+  $("#na-retry").onclick = async (e) => {
+    e.target.disabled = true;
+    await refreshExhibitorConfig();
+    if (state.booth?.blocked) { toast("Still no access. Lead scanning is not available for this event yet.", "warn", 5000); e.target.disabled = false; }
+    else { toast("Lead scanning is on again.", "success"); render(); }
+  };
+  $("#na-other").onclick = async () => { await leaveBooth(); render(); };
+  $("#na-logout").onclick = async (e) => { e.preventDefault(); await signOut(); location.reload(); };
+}
+
+// check again with the server when the app comes back into view, so a switch-off (or back on) shows at once
+let lastCheck = 0;
+async function recheckAccess() {
+  if (!state.booth || !navigator.onLine || Date.now() - lastCheck < 30000) return;
+  lastCheck = Date.now();
+  const was = !!state.booth.blocked;
+  await refreshExhibitorConfig();
+  if (!!state.booth?.blocked !== was) render();
+}
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") recheckAccess(); });
+
 function bindShell() {
   $("#conn")?.addEventListener("click", () => { sync.processQueue(); toast("Syncing…", "info", 1200); });
 }
@@ -126,6 +165,10 @@ export async function updateCounts() {
 
 async function boot() {
   await loadSession();
+  if (state.user && state.booth && navigator.onLine) {
+    lastCheck = Date.now();
+    try { await refreshExhibitorConfig(); } catch { /* offline or server busy: keep the cached booth */ }
+  }
   render();
 }
 
