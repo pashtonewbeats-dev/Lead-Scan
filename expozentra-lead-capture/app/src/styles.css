@@ -119,8 +119,25 @@ label.inline input, label.inline select { width: auto; }
 .back { text-decoration: none; font-size: .9rem; font-weight: 600; display: inline-flex; align-items: center; gap: .3rem; margin-bottom: .8rem; }
 .notice { background: var(--brand-tint); color: var(--brand); border-radius: 8px; padding: .6rem .8rem; margin: 0; font-size: .9rem; }
 .notice.warn { background: var(--warm-tint); color: #6a4300; }
-.skeleton { border-radius: var(--radius); background: linear-gradient(90deg, var(--line) 0%, var(--surface-2) 50%, var(--line) 100%); background-size: 200% 100%; animation: shimmer 1.2s linear infinite; list-style: none; }
-@keyframes shimmer { to { background-position: -200% 0; } }
+/* ---------- loading: skeletons, shimmer, reveal, grow (shared utility) ---------- */
+.skeleton, .skel { position: relative; overflow: hidden; background: #ECE9E3; border-radius: 6px; list-style: none; }
+.skeleton::after, .skel::after { content: ""; position: absolute; inset: 0; transform: translateX(-100%);
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, .6), transparent);
+  animation: shimmer 1.4s ease-in-out infinite; animation-delay: calc(var(--si, 0) * 80ms); }
+@keyframes shimmer { to { transform: translateX(100%); } }
+.skel-pill { border-radius: 999px; }
+.skel-line { height: .75em; border-radius: 6px; }
+/* real content fading/sliding in once data arrives */
+.reveal { opacity: 0; transform: translateY(6px); }
+.reveal.in { opacity: 1; transform: translateY(0); transition: opacity .25s ease, transform .25s ease; }
+/* bar-chart bars growing up from the baseline */
+.grow { transform: scaleY(0); transform-origin: bottom; }
+.grow.in { transform: scaleY(1); transition: transform .5s cubic-bezier(.2, .8, .2, 1); }
+@media (prefers-reduced-motion: reduce) {
+  .skeleton::after, .skel::after { animation: none; }
+  .reveal, .reveal.in { opacity: 1; transform: none; transition: none; }
+  .grow, .grow.in { transform: none; transition: none; }
+}
 
 /* ---------- home dashboard ---------- */
 .home { display: grid; gap: 1.1rem; }

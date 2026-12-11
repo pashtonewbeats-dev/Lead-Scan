@@ -6,6 +6,7 @@ import { FB, answerRows, builtInCopies } from "../form.js";
 import { readAnswers, applyShowIf, missingRequired, questionsHtml } from "./scanner.js";
 import { icon } from "./icons.js";
 import { contactButtons, bindContactLogging, openFollowUp, completeTask } from "./contact.js";
+import { animateIn } from "./anim.js";
 import {
   html, raw, esc, $, $$, toast, modal, fmtDate, timeAgo, dueLabel, debounce, initials,
   STATUS_LABELS, SOURCE_LABELS, PIPELINE,
@@ -122,7 +123,7 @@ export async function renderLeads(root, params = {}) {
     </div>
 
     <div class="lead-list-head"><label class="check"><input type="checkbox" id="sel-all"> Select page</label></div>
-    <ul class="lead-list" id="rows"><li class="skeleton" style="height:240px"></li></ul>
+    <ul class="lead-list" id="rows" aria-busy="true">${raw([0,1,2,3,4].map((i) => `<li class="skel" style="height:72px;--si:${i}"></li>`).join(""))}</ul>
     <div class="pager"><button class="btn" id="prev">Previous</button><span id="page-info"></span><button class="btn" id="next">Next</button></div>
   </section>`;
 
@@ -146,6 +147,8 @@ export async function renderLeads(root, params = {}) {
     $("#prev").disabled = f.page === 0;
     $("#next").disabled = (f.page + 1) * PAGE >= total;
     ul.innerHTML = (data ?? []).map((l) => leadRow(l, team, selected.has(l.id))).join("") || emptyList();
+    ul.setAttribute("aria-busy", "false");
+    animateIn(ul);
   };
 
   const refresh = () => { f.page = 0; selected.clear(); syncBulk(); load(); };
@@ -206,7 +209,7 @@ export async function renderLeads(root, params = {}) {
 function leadRow(l, team, checked) {
   const interest = (l.qualification?.product_interest ?? []).slice(0, 3);
   const owner = memberName(team, l.assigned_user_id);
-  return html`<li class="lead-row prio-row-${l.priority}">
+  return html`<li class="lead-row prio-row-${l.priority}" data-reveal>
     <input type="checkbox" class="sel" value="${l.id}" ${checked ? "checked" : ""} aria-label="Select ${l.full_name ?? "lead"}">
     <a class="avatar ${l.priority}" href="#/lead?id=${l.id}">${initials(l.full_name)}</a>
     <a class="lr-main" href="#/lead?id=${l.id}">

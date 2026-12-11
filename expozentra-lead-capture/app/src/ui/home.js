@@ -7,6 +7,7 @@ import * as store from "../offline/store.js";
 import { icon } from "./icons.js";
 import { contactButtons, bindContactLogging, openFollowUp, completeTask } from "./contact.js";
 import { html, raw, esc, $, toast, timeAgo, dueLabel, fmtDate, initials, PIPELINE, STATUS_LABELS, SOURCE_LABELS } from "./dom.js";
+import { animateIn } from "./anim.js";
 
 const greeting = () => { const h = new Date().getHours(); return h < 12 ? "Good morning" : h < 17 ? "Good afternoon" : "Good evening"; };
 const firstName = () => {
@@ -16,7 +17,19 @@ const firstName = () => {
 };
 
 export async function renderHome(root, _params, { go }) {
-  root.innerHTML = '<div class="home"><div class="skeleton" style="height:140px"></div><div class="skeleton" style="height:110px;margin-top:16px"></div></div>';
+  root.innerHTML = html`<div class="home" aria-busy="true">
+    <div class="skel" style="height:120px;border-radius:14px"></div>
+    <section class="stat-row" aria-hidden="true">
+      <div class="skel" style="height:96px;--si:0"></div>
+      <div class="skel" style="height:96px;--si:1"></div>
+      <div class="skel" style="height:96px;--si:2"></div>
+      <div class="skel" style="height:96px;--si:3"></div>
+    </section>
+    <div class="dash-grid" aria-hidden="true">
+      <div class="skel span-2" style="height:200px;--si:1"></div>
+      <div class="skel" style="height:200px;--si:2"></div>
+    </div>
+  </div>`;
 
   let data = null, offlineNote = null;
   const load = async () => {
@@ -32,6 +45,7 @@ export async function renderHome(root, _params, { go }) {
     const local = await sync.pendingCount();
     if (!root.isConnected) return;
     root.innerHTML = view(data, local, offlineNote);
+    animateIn(root);
   };
 
   await load();
@@ -56,7 +70,7 @@ export async function renderHome(root, _params, { go }) {
 function view(d, local, note) {
   const b = state.booth;
   const hero = html`
-  <section class="hero">
+  <section class="hero" data-reveal>
     <div class="hero-text">
       <p class="eyebrow">${b.event_name}</p>
       <h1>${greeting()}, ${firstName()}</h1>
@@ -80,24 +94,24 @@ function view(d, local, note) {
 
   const tiles = html`
   <section class="stat-row">
-    <a class="stat" href="#/leads?view=today">
+    <a class="stat" href="#/leads?view=today" data-reveal>
       <span class="stat-label">${raw(icon("leads", 16))} Leads today</span>
-      <strong class="stat-num">${t.leads}</strong>
+      <strong class="stat-num"><span data-count="${t.leads}">${t.leads}</span></strong>
       <span class="stat-sub ${delta < 0 ? "down" : "up"}">${d.daily_goal ? `${Math.min(100, Math.round((t.leads / d.daily_goal) * 100))}% of today's goal · ` : ""}${deltaText}</span>
     </a>
-    <a class="stat stat-hot" href="#/leads?view=hot">
+    <a class="stat stat-hot" href="#/leads?view=hot" data-reveal>
       <span class="stat-label">${raw(icon("flame", 16))} Hot leads</span>
-      <strong class="stat-num">${t.hot}<small> today</small></strong>
+      <strong class="stat-num"><span data-count="${t.hot}">${t.hot}</span><small> today</small></strong>
       <span class="stat-sub">${tot.hot} hot in total</span>
     </a>
-    <a class="stat ${tot.hot_not_contacted ? "stat-warn" : ""}" href="#/leads?view=uncontacted">
+    <a class="stat ${tot.hot_not_contacted ? "stat-warn" : ""}" href="#/leads?view=uncontacted" data-reveal>
       <span class="stat-label">${raw(icon("clock", 16))} Not contacted yet</span>
-      <strong class="stat-num">${tot.not_contacted}</strong>
+      <strong class="stat-num"><span data-count="${tot.not_contacted}">${tot.not_contacted}</span></strong>
       <span class="stat-sub">${tot.hot_not_contacted ? `${tot.hot_not_contacted} of them are hot` : "no hot leads waiting"}</span>
     </a>
-    <a class="stat ${fu.overdue ? "stat-danger" : ""}" href="#/followups">
+    <a class="stat ${fu.overdue ? "stat-danger" : ""}" href="#/followups" data-reveal>
       <span class="stat-label">${raw(icon("tasks", 16))} Follow-ups due</span>
-      <strong class="stat-num">${due}</strong>
+      <strong class="stat-num"><span data-count="${due}">${due}</span></strong>
       <span class="stat-sub">${fu.overdue ? `${fu.overdue} overdue` : `${fu.next_7_days} more this week`}</span>
     </a>
   </section>`;
@@ -121,7 +135,7 @@ function view(d, local, note) {
 }
 
 function card(title, side, body, cls = "") {
-  return `<article class="dash-card ${cls}"><header><h3>${esc(title)}</h3>${side}</header>${body}</article>`;
+  return `<article class="dash-card ${cls}" data-reveal><header><h3>${esc(title)}</h3>${side}</header>${body}</article>`;
 }
 
 function hourChart(d) {
@@ -134,7 +148,7 @@ function hourChart(d) {
   for (let h = from; h <= to; h++) {
     const c = rows.find((r) => r.hour === h)?.count ?? 0;
     bars.push(html`<div class="hbar ${h === nowH ? "now" : ""}" title="${h}:00 — ${c} leads">
-      <span class="hbar-val">${c || ""}</span><span class="hbar-fill" style="height:${Math.round((c / max) * 100)}%"></span>
+      <span class="hbar-val">${c || ""}</span><span class="hbar-fill" style="height:${Math.round((c / max) * 100)}%" data-grow></span>
       <em>${h}</em></div>`);
   }
   const peak = rows.reduce((a, r) => (r.count > (a?.count ?? 0) ? r : a), null);
@@ -233,7 +247,7 @@ function dayChart(days) {
   const max = Math.max(1, ...days.map((d) => d.count));
   return `<div class="dchart">${days.map((d) => html`<div class="dbar" title="${fmtDate(d.day, false)}: ${d.count} leads, ${d.hot} hot">
     <span class="hbar-val">${d.count}</span>
-    <span class="dfill" style="height:${(d.count / max) * 100}%"><span class="dhot" style="height:${d.count ? (d.hot / d.count) * 100 : 0}%"></span></span>
+    <span class="dfill" style="height:${(d.count / max) * 100}%" data-grow><span class="dhot" style="height:${d.count ? (d.hot / d.count) * 100 : 0}%"></span></span>
     <em>${new Date(d.day).toLocaleDateString(undefined, { day: "2-digit", month: "short" })}</em></div>`).join("")}</div>
     <p class="muted small"><i class="dot q-hot"></i> hot part of each day</p>`;
 }
