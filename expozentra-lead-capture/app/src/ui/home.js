@@ -10,10 +10,13 @@ import { html, raw, esc, $, toast, timeAgo, dueLabel, fmtDate, initials, PIPELIN
 import { animateIn } from "./anim.js";
 
 const greeting = () => { const h = new Date().getHours(); return h < 12 ? "Good morning" : h < 17 ? "Good afternoon" : "Good evening"; };
+// The exhibitor's first name from the portal (company_users / team_members via
+// lc_booth_context), then sign-in metadata. Never the email address.
 const firstName = () => {
   const m = state.user?.user_metadata ?? {};
-  const n = m.first_name || m.full_name || m.name || (state.user?.email ?? "").split("@")[0];
-  return String(n).split(/[\s._-]+/)[0].replace(/^./, (c) => c.toUpperCase());
+  const n = state.booth?.user_first_name || m.first_name || m.given_name || m.full_name || m.name || "";
+  const f = String(n).trim().split(/\s+/)[0];
+  return f ? f.replace(/^./, (c) => c.toUpperCase()) : "";
 };
 
 export async function renderHome(root, _params, { go }) {
@@ -73,7 +76,7 @@ function view(d, local, note) {
   <section class="hero" data-reveal>
     <div class="hero-text">
       <p class="eyebrow">${b.event_name}</p>
-      <h1>${greeting()}, ${firstName()}</h1>
+      <h1>${greeting()}${firstName() ? ", " + firstName() : ""}</h1>
       <p class="muted">${b.company_name} · Booth ${b.booth_number}${raw(d?.last_capture_at ? ` · last lead ${esc(timeAgo(d.last_capture_at))}` : "")}</p>
     </div>
     <div class="hero-actions">

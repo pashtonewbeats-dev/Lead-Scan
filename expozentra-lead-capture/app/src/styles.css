@@ -111,7 +111,7 @@ label.inline input, label.inline select { width: auto; }
 .pending { background: var(--accent); color: #fff; border-radius: 999px; padding: .2rem .6rem; font-weight: 700; text-decoration: none; width: fit-content; font-size: .8rem; }
 .pending.warn { background: #ffd2c9; color: #7a1d0d; }
 .mbar { display: none; }
-.view { padding: 1.6rem 2rem 3rem; max-width: 1280px; width: 100%; margin: 0 auto; }
+.view { padding: 1.6rem 2rem 3rem; width: 100%; margin: 0; }
 
 .page-head { display: flex; justify-content: space-between; align-items: flex-end; gap: 1rem; flex-wrap: wrap; margin-bottom: 1.1rem; }
 .page-head h1 { margin: 0 0 .2rem; }
