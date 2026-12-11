@@ -1,0 +1,5 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://lead-scanning.expozentra.com/sitemap.xml
+Content-Signal: search=yes, ai-train=no

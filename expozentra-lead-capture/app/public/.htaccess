@@ -1,0 +1,18 @@
+<IfModule mod_rewrite.c>
+  RewriteEngine On
+  RewriteCond %{HTTP:Accept} text/markdown [NC]
+  RewriteRule ^$ index.md [L]
+</IfModule>
+
+<IfModule mod_mime.c>
+  AddType text/markdown .md
+</IfModule>
+
+<IfModule mod_setenvif.c>
+  SetEnvIf Request_URI "^/$" is_homepage
+</IfModule>
+
+<IfModule mod_headers.c>
+  Header set Link "</llms.txt>; rel=alternate" env=is_homepage
+  Header merge Vary Accept env=is_homepage
+</IfModule>

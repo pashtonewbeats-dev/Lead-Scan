@@ -6,10 +6,53 @@
   <meta name="theme-color" content="#0f3d3e">
   <meta http-equiv="Content-Security-Policy"
         content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://*.supabase.co; connect-src 'self' https://*.supabase.co wss://*.supabase.co ws://127.0.0.1:7777 https://fastly.jsdelivr.net https://cdn.jsdelivr.net; media-src 'self' blob:; worker-src 'self' blob:">
-  <title>Expozentra Leads</title>
+  <title>Expozentra Lead Scanning</title>
+  <meta name="description" content="Expozentra Leads helps event exhibitors capture visitor leads, scan badges and business cards, and manage follow-ups online or offline.">
+  <link rel="canonical" href="https://lead-scanning.expozentra.com/">
+  <link rel="alternate" type="text/markdown" href="https://lead-scanning.expozentra.com/index.md">
+  <script type="application/ld+json">
+    {
+      "@context": "https://schema.org",
+      "@graph": [
+        {
+          "@type": "Organization",
+          "@id": "https://lead-scanning.expozentra.com/#organization",
+          "name": "Expozentra",
+          "url": "https://lead-scanning.expozentra.com/",
+          "description": "Expozentra provides lead capture software for event exhibitors and organizers."
+        },
+        {
+          "@type": "WebSite",
+          "@id": "https://lead-scanning.expozentra.com/#website",
+          "url": "https://lead-scanning.expozentra.com/",
+          "name": "Expozentra Lead Scanning",
+          "publisher": { "@id": "https://lead-scanning.expozentra.com/#organization" }
+        },
+        {
+          "@type": "SoftwareApplication",
+          "@id": "https://lead-scanning.expozentra.com/#application",
+          "name": "Expozentra Leads",
+          "url": "https://lead-scanning.expozentra.com/",
+          "applicationCategory": "BusinessApplication",
+          "operatingSystem": "Web, Android, iOS",
+          "description": "An event lead-capture application for scanning visitor badges and business cards, managing leads, and following up with prospects."
+        }
+      ]
+    }
+  </script>
 </head>
 <body>
-  <div id="app"><p class="boot">Loading Expozentra Leads…</p></div>
+  <div id="app">
+    <main class="boot">
+      <h1>Expozentra lead scanning</h1>
+      <p>Expozentra Leads is a lead-capture application for event exhibitors and organizers. Booth teams can scan visitor badges, read business cards, record contact details, and manage follow-ups.</p>
+      <h2>Capture leads at events</h2>
+      <p>The app supports badge QR and barcode scanning, manual entry, NFC contact cards, and optional business-card text recognition. Captures can be kept on the device while offline and synchronized when a connection returns.</p>
+      <h2>Designed for exhibitors and organizers</h2>
+      <p>Exhibitors manage leads for their own company. Organizers can view event totals, while access to individual lead records is controlled by explicit permission. Desktop browsers, Android, and iOS are supported.</p>
+      <p>Sign-in requires an Expozentra portal account and an event or booth configured for lead capture. Lead records and scanning tools are available after sign-in.</p>
+    </main>
+  </div>
   <script type="module" src="/src/main.js"></script>
 </body>
 </html>
