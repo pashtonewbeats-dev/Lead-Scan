@@ -133,7 +133,7 @@ export async function renderLeads(root, params = {}) {
   const selected = new Set();
 
   const load = async () => {
-    const [, col, asc] = SORTS.find(([k]) => k === f.sort) ?? SORTS[0];
+    const [, , col, asc] = SORTS.find(([k]) => k === f.sort) ?? SORTS[0];
     const { data, count, error } = await buildQuery().order(col, { ascending: asc, nullsFirst: false })
       .range(f.page * PAGE, f.page * PAGE + PAGE - 1);
     const ul = $("#rows");
