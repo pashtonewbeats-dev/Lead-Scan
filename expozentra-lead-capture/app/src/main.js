@@ -55,6 +55,7 @@ async function render() {
     keep(await renderBoothPicker(app, { onDone: () => { if (location.hash !== "#/home") go("home"); else render(); } }));
     return;
   }
+  applyBranding();
   if (state.booth.blocked) { renderNoAccess(); return; }
 
   const { route, params } = parseHash();
@@ -161,6 +162,18 @@ export async function updateCounts() {
     badge.classList.toggle("warn", c.attention > 0);
   }
   return c;
+}
+
+/** Apply the current event's branding (tab favicon) and cache it so the next
+ *  load can show the event favicon + splash logo instantly (see boot-branding.js). */
+function applyBranding() {
+  const b = state.booth;
+  if (!b) return;
+  try {
+    const link = document.querySelector('link[rel="icon"]');
+    if (b.event_favicon && link) link.href = b.event_favicon;
+    localStorage.setItem("ez_branding", JSON.stringify({ logo: b.event_logo || "", favicon: b.event_favicon || "" }));
+  } catch { /* storage unavailable: keep defaults */ }
 }
 
 async function boot() {

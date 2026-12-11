@@ -53,17 +53,19 @@
   <style>
     /* Instant loading splash: an animated logo shown until the app's JS mounts. */
     #app .boot-splash { position: fixed; inset: 0; z-index: 10; display: grid; place-items: center; background: #ffffff; }
-    #app .boot-splash img { width: min(200px, 52vw); height: auto; transform-origin: center; animation: ez-boot 1.3s ease-in-out infinite; }
+    #app .boot-splash .boot-mark { width: min(200px, 52vw); aspect-ratio: 1 / 1; transform-origin: center; animation: ez-boot 1.3s ease-in-out infinite;
+      background: var(--boot-logo, url("./images/expozentra-logo-cropped.png")) center / contain no-repeat; }
     @keyframes ez-boot { 0%, 100% { opacity: .45; transform: scale(.95); } 50% { opacity: 1; transform: scale(1.03); } }
     @media (prefers-color-scheme: dark) { #app .boot-splash { background: #15102e; } }
-    @media (prefers-reduced-motion: reduce) { #app .boot-splash img { animation: none; opacity: 1; } }
+    @media (prefers-reduced-motion: reduce) { #app .boot-splash .boot-mark { animation: none; opacity: 1; } }
     .sr-only { position: absolute !important; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
   </style>
+  <script src="/boot-branding.js"></script>
 </head>
 <body>
   <div id="app">
-    <div class="boot-splash" role="status" aria-label="Loading ExpoZentra Leads">
-      <img src="./images/expozentra-logo-cropped.png" alt="ExpoZentra">
+    <div class="boot-splash" role="status" aria-label="Loading">
+      <div class="boot-mark"></div>
     </div>
     <main class="boot sr-only">
       <img class="public-logo" src="./images/expozentra-logo-cropped.png" alt="ExpoZentra">

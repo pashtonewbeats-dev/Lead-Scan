@@ -109,10 +109,12 @@ export function accessMessage(msg) {
 export async function leaveBooth() {
   state.booth = null;
   await store.setMeta("booth", null);
+  try { localStorage.removeItem("ez_branding"); } catch { /* */ }
 }
 
 export async function signOut({ wipe = true } = {}) {
   if (wipe) await store.wipeAll();
+  try { localStorage.removeItem("ez_branding"); } catch { /* */ }
   await supabase.auth.signOut();
   Object.assign(state, { user: null, booth: null, deviceId: null, questions: [], products: [], form: null });
 }
