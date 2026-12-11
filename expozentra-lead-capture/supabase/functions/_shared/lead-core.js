@@ -133,9 +133,59 @@ export function parseMeCard(text) {
   return Object.keys(out).length ? out : null;
 }
 
+const JSON_KEYS = {
+  full_name: ["full_name", "fullname", "name", "visitor_name", "attendee_name", "display_name"],
+  first_name: ["first_name", "firstname", "given_name", "fname"],
+  last_name: ["last_name", "lastname", "surname", "family_name", "lname"],
+  email: ["email", "e_mail", "mail", "email_address"],
+  phone: ["phone", "mobile", "tel", "telephone", "phone_number", "mobile_number", "whatsapp", "cell"],
+  company_name: ["company", "company_name", "organization", "organisation", "org", "employer", "firm"],
+  job_title: ["job_title", "title", "designation", "position", "role", "jobtitle"],
+  country: ["country", "nationality"],
+  website: ["website", "url", "web"],
+};
+
+/** A badge QR holding JSON, e.g. {"name":"Sara Ahmed","email":"…","company":"…"} (nested objects too). */
+export function parseJsonContact(text) {
+  const t = String(text || "").trim();
+  if (!t.startsWith("{")) return null;
+  let o;
+  try { o = JSON.parse(t); } catch { return null; }
+  const flat = {};
+  (function walk(v) {
+    if (!v || typeof v !== "object") return;
+    for (const [k, x] of Object.entries(v)) {
+      if (x && typeof x === "object") walk(x);
+      else if (x != null && String(x).trim()) flat[k.toLowerCase().replace(/[\s-]+/g, "_")] ??= String(x).trim();
+    }
+  })(o);
+  const pick = (keys) => keys.map((k) => flat[k]).find(Boolean) ?? null;
+  const out = {};
+  for (const f of ["email", "phone", "company_name", "job_title", "country", "website"]) {
+    const v = pick(JSON_KEYS[f]);
+    if (v) out[f] = v;
+  }
+  const full = pick(JSON_KEYS.full_name) ||
+    [pick(JSON_KEYS.first_name), pick(JSON_KEYS.last_name)].filter(Boolean).join(" ");
+  if (full) out.full_name = full;
+  return out.full_name || out.email || out.phone ? out : null;
+}
+
+/** A badge QR holding plain lines of text with at least an email or phone. */
+export function parseTextContact(text) {
+  const t = String(text || "").trim();
+  if (!t || t.length > 1000 || /^https?:\/\/\S+$/i.test(t)) return null;
+  // "Name: Sara | Email: sara@x.ae" style → one field per line
+  const lined = t.replace(/\s*[|;]\s*/g, "\n").replace(/^\s*(name|email|e-mail|phone|mobile|tel|company|organization|title|designation|country)\s*[:=]\s*/gim, "");
+  const r = parseBusinessCard(lined);
+  const out = {};
+  for (const [k, f] of Object.entries(r)) if (f.value) out[k] = f.value;
+  return out.email || out.phone ? out : null;
+}
+
 /** A QR or NFC payload that itself carries contact data (not an event badge). */
 export function parseContactPayload(text) {
-  return parseVCard(text) || parseMeCard(text);
+  return parseVCard(text) || parseMeCard(text) || parseJsonContact(text) || parseTextContact(text);
 }
 
 export const BOOTH_JOIN_PREFIX = "EXPOZENTRA-JOIN:";

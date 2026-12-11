@@ -171,7 +171,7 @@ async function onBadge(text, { rapid }) {
   draft.badge_payload = text;
 
   const card = parseContactPayload(text);
-  if (card) { draft.contact = card; draft.info = "Contact read from the visitor's digital card."; }
+  if (card) { draft.contact = card; draft.info = "Contact read from the badge QR. Check the details before saving."; }
 
   if (navigator.onLine && !card) {
     try {
@@ -180,7 +180,10 @@ async function onBadge(text, { rapid }) {
       draft.info = r.message;
       draft.existing_lead = r.existing_lead;
       draft.visitor_found = r.kind === "visitor";
-      if (r.kind === "unknown" && !rapid) draft.info = r.message;
+      if (r.kind === "unknown" && !rapid) {
+        const shown = text.length > 80 ? text.slice(0, 80) + "…" : text;
+        draft.info = `This QR has no visitor details and isn't a registered badge for this event. Please type the details. (QR contains: ${shown})`;
+      }
       if (r.kind === "invalid_signature") { feedback("warn"); toast(r.message, "error"); return; }
     } catch (e) {
       if (!(e instanceof ApiError) || !e.retryable) { toast(e.message, "error"); }
