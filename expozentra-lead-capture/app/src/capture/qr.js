@@ -34,10 +34,32 @@ async function scanNative() {
  * for every new code. Returns a stop() function.
  * continuous=true keeps scanning (rapid scan mode), ignoring repeats for 4 s.
  */
+const WANT = ["qr_code", "pdf417", "aztec", "data_matrix", "code_128"];
+
+/** A BarcodeDetector that can really read QR codes. Windows/Linux Chrome expose a
+ *  native BarcodeDetector that supports no formats and throws on detect(), so
+ *  use the native one only if it lists qr_code; otherwise the ZXing WASM one. */
+async function makeDetector(want = WANT) {
+  if ("BarcodeDetector" in window) {
+    try {
+      const native = await window.BarcodeDetector.getSupportedFormats();
+      if (native.includes("qr_code")) {
+        return new window.BarcodeDetector({ formats: want.filter((f) => native.includes(f)) });
+      }
+    } catch { /* fall through to WASM */ }
+  }
+  const { BarcodeDetector } = await import("barcode-detector/ponyfill");
+  return new BarcodeDetector({ formats: want });
+}
+
 export async function startWebcamScanner(container, onCode, { continuous = false, onError } = {}) {
-  if (!("BarcodeDetector" in window)) await import("barcode-detector/polyfill");
-  // deno-lint-ignore no-undef
-  const detector = new window.BarcodeDetector({ formats: ["qr_code", "pdf417", "aztec", "data_matrix", "code_128"] });
+  let detector;
+  try {
+    detector = await makeDetector();
+  } catch {
+    onError?.("The code reader could not load. Check your connection, or use manual entry.");
+    return () => {};
+  }
 
   const video = document.createElement("video");
   video.setAttribute("playsinline", "");
@@ -59,7 +81,7 @@ export async function startWebcamScanner(container, onCode, { continuous = false
   video.srcObject = stream;
   await video.play();
 
-  let stopped = false;
+  let stopped = false, fails = 0;
   const seen = new Map(); // text -> time
   const tick = async () => {
     if (stopped) return;
@@ -76,7 +98,11 @@ export async function startWebcamScanner(container, onCode, { continuous = false
           if (!continuous) { stop(); return; }
         }
       }
-    } catch { /* frame not ready */ }
+      fails = 0;
+    } catch (e) {
+      // a frame that isn't ready fails now and then; a decoder that always fails is a real error
+      if (++fails === 25) { console.error("Barcode detect failing:", e); onError?.("Scanning isn't working in this browser. Try Chrome, or use manual entry."); }
+    }
     setTimeout(tick, 120);
   };
   const stop = () => {
@@ -90,9 +116,8 @@ export async function startWebcamScanner(container, onCode, { continuous = false
 
 /** Read a QR from an image file (e.g. a screenshot of an e-badge). */
 export async function scanImageFile(file) {
-  if (!("BarcodeDetector" in window)) await import("barcode-detector/polyfill");
   const bitmap = await createImageBitmap(file);
-  const detector = new window.BarcodeDetector({ formats: ["qr_code", "pdf417", "aztec", "data_matrix"] });
+  const detector = await makeDetector(["qr_code", "pdf417", "aztec", "data_matrix"]);
   const codes = await detector.detect(bitmap);
   return codes[0]?.rawValue ?? null;
 }
