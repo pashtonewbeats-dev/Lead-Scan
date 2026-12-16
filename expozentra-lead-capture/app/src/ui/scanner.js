@@ -13,6 +13,8 @@ import { scanNative, startWebcamScanner, scanImageFile, startNativeLive } from "
 import { listenForWedge } from "../capture/wedge.js";
 import { takeCardPhotoNative, startWebcamCard, compress } from "../capture/card.js";
 import { readOnce, nfcSupported } from "../capture/nfc.js";
+import { readCard } from "../capture/ocr.js";
+import { guideCard } from "./card-guide.js";
 import * as sync from "../offline/sync.js";
 import * as store from "../offline/store.js";
 import { parseContactPayload, BOOTH_JOIN_PREFIX, uuidv4, isValidEmail, normalizePhone } from "@shared/lead-core.js";
@@ -464,21 +466,28 @@ async function captureCard({ auto = false } = {}) {
     if (blob) await processCard(blob, { auto });
     return;
   }
-  let cam = null;
+  let cam = null, guide = null;
   const m = modal(`
     <h2>${esc(t("scan.card"))}</h2>
     <div class="scan-box card" id="card-cam"><p class="muted">Starting camera…</p></div>
+    <div id="card-guide-list"></div>
     <div class="row between wrap gap">
       <label class="btn file-btn">Upload photo<input type="file" accept="image/*" id="card-file" hidden></label>
       <div class="row gap"><button class="btn" data-close>${esc(t("common.cancel"))}</button>
       <button class="btn primary" id="card-shot">${esc(t("scan.capture"))}</button></div>
-    </div>`, { onClose: () => cam?.stop() });
+    </div>`, { onClose: () => { guide?.stop(); cam?.stop(); } });
   cam = await startWebcamCard(m.el.querySelector("#card-cam"), {
     onError: (msg) => { m.el.querySelector("#card-cam").innerHTML = `<p class="muted">${esc(msg)}</p>`; },
   });
-  m.el.querySelector("#card-shot").onclick = async () => {
-    if (!cam) return toast("Camera not available — upload a photo.", "warn");
-    const b = await cam.capture(); m.close(); processCard(b, { auto });
+  if (cam && m.el.isConnected) {
+    guide = guideCard(m.el.querySelector("#card-guide-list"), cam, {
+      countryCode: cc(),
+      onDone: (blob, fields) => { m.close(); processCard(blob, { auto, fields }); },
+    });
+  } else cam?.stop();   // closed while the camera was starting
+  m.el.querySelector("#card-shot").onclick = () => {
+    if (!guide) return toast("Camera not available — upload a photo.", "warn");
+    guide.finish();
   };
   m.el.querySelector("#card-file").onchange = async (e) => {
     const f = e.target.files?.[0]; if (!f) return;
@@ -486,7 +495,7 @@ async function captureCard({ auto = false } = {}) {
   };
 }
 
-async function processCard(blob, { auto = false } = {}) {
+async function processCard(blob, { auto = false, fields = null } = {}) {
   const draft = newDraft("card");
   const fileId = `${draft.submission_id}-front`;
   await store.putFile(fileId, blob);
@@ -495,15 +504,18 @@ async function processCard(blob, { auto = false } = {}) {
     storage_path: `${state.booth.exhibitor_id}/${draft.submission_id}/card_front.jpg`, uploaded: false,
   });
   feedback("success");
+  // details already read and accepted in the guided capture
+  for (const [k, v] of Object.entries(fields ?? {})) { draft.contact[k] = v.value; draft.confidence[k] = v.confidence; }
+  const read = !!(draft.contact.full_name || draft.contact.email || draft.contact.phone);
 
   if (auto) {
     // saved at once; the card is read in the background (now, or when the device is back online)
     draft.consents = { data_collection: true };
     draft.consent_method = "verbal_at_booth_rapid";
-    draft.auto_ocr = true;
+    draft.auto_ocr = !read;
     draft.qualification = { ...draft.qualification, needs_details: true, capture_mode: "rapid" };
-    session.items.unshift({ id: draft.submission_id, at: Date.now(), state: "reading", name: "", priority: null, needs: true });
-    await saveDraft(draft, { status: "awaiting_card_review" });
+    session.items.unshift({ id: draft.submission_id, at: Date.now(), state: read ? "saving" : "reading", name: draft.contact.full_name ?? "", priority: null, needs: true });
+    await saveDraft(draft, { status: read ? "pending" : "awaiting_card_review" });
     session.items[0].state = "saved";
     drawSession();
     toast(online() ? t("scan.card_bg") : t("scan.card_offline"), "success", 3000);
@@ -511,26 +523,19 @@ async function processCard(blob, { auto = false } = {}) {
     return;
   }
   draft.preview = URL.createObjectURL(blob);
-  if (!online()) {
-    draft.info = "Offline: the card photo is saved. Type the details now, or save it and it is read when you are back online.";
-    draft.allow_later = true;
+  if (read) {
+    draft.info = "Card read. Check the fields before saving.";
     return openReview(draft);
   }
   draft.allow_later = true;
-  const pending = readCardOnline(draft, blob).then(() => ({ contact: draft.contact, confidence: draft.confidence, info: draft.info }))
+  const pending = readCardIntoDraft(draft, blob).then(() => ({ contact: draft.contact, confidence: draft.confidence, info: draft.info }))
     .catch((e) => ({ info: `${e.message} You can type the details instead.`, warn: true }));
   openReview(draft, { pending, pendingText: t("scan.reading") });
 }
 
-/** Upload the card image and run server OCR. Fills draft.contact + draft.confidence. */
-export async function readCardOnline(draft, blob) {
-  const f = draft.files.find((x) => x.attachment_type === "card_front");
-  if (!f.uploaded) {
-    const { error } = await supabase.storage.from("lead-files").upload(f.storage_path, blob, { contentType: "image/jpeg", upsert: false });
-    if (error && !/exist|duplicate/i.test(error.message)) throw new Error("Could not upload the card photo.");
-    f.uploaded = true;
-  }
-  const r = await callFunction("ocr-card", { booth_id: state.booth.booth_id, storage_path: f.storage_path }, { timeoutMs: 30000 });
+/** Read the card photo on this device. Fills draft.contact + draft.confidence. */
+export async function readCardIntoDraft(draft, blob) {
+  const r = await readCard(blob, cc());
   for (const [k, v] of Object.entries(r.fields ?? {})) {
     if (v.value && !draft.contact[k]) draft.contact[k] = v.value;
     draft.confidence[k] = v.confidence;

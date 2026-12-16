@@ -89,7 +89,8 @@ export async function getItem(id) {
 
 export async function listItems(filter) {
   const recs = await tx("queue", "readonly", (s) => reqP(s.getAll()));
-  const items = await Promise.all(recs.filter((r) => !filter || filter(r)).map((r) => decrypt(r)));
+  // decrypt first: filters look at item.data, which the stored record only holds encrypted
+  const items = (await Promise.all(recs.map((r) => decrypt(r)))).filter((i) => !filter || filter(i));
   return items.sort((a, b) => (b.created_at > a.created_at ? 1 : -1));
 }
 
