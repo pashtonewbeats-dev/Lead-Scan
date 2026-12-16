@@ -1,12 +1,14 @@
 // Leads list (quick views, search, bulk actions, CSV export) and the lead page.
 // Access is enforced by the database: queries only return leads the user may see.
-import { supabase } from "../lib/supabase.js";
+import { supabase, callFunction } from "../lib/supabase.js";
 import { state, isManager, can } from "../state.js";
 import { FB, answerRows, builtInCopies } from "../form.js";
 import { readAnswers, applyShowIf, missingRequired, questionsHtml } from "./scanner.js";
+import { t } from "../i18n.js";
+import { bindMedia, showMediaAnswer } from "./media.js";
+import { animateIn } from "./anim.js";
 import { icon } from "./icons.js";
 import { contactButtons, bindContactLogging, openFollowUp, completeTask } from "./contact.js";
-import { animateIn } from "./anim.js";
 import {
   html, raw, esc, $, $$, toast, modal, fmtDate, timeAgo, dueLabel, debounce, initials,
   STATUS_LABELS, SOURCE_LABELS, PIPELINE,
@@ -16,17 +18,7 @@ const PAGE = 30;
 const COLS = "id, lead_code, full_name, company_name, job_title, email, phone, normalized_phone, country, source, priority, status, " +
   "lead_score, assigned_user_id, created_by, booth_id, last_activity_at, next_follow_up_at, first_captured_at, created_at, qualification";
 
-const VIEWS = [
-  ["all", "All leads"],
-  ["today", "Today"],
-  ["hot", "Hot"],
-  ["details", "Needs details"],
-  ["uncontacted", "Not contacted"],
-  ["due", "Follow-up due"],
-  ["mine", "Assigned to me"],
-  ["captured", "Captured by me"],
-  ["converted", "Won"],
-];
+const VIEWS = ["all", "today", "hot", "details", "uncontacted", "due", "mine", "captured", "converted"].map((k) => [k, "view." + k]);
 const SORTS = [
   ["newest", "Newest first", "first_captured_at", false],
   ["score", "Highest score", "lead_score", false],
@@ -84,19 +76,19 @@ export async function renderLeads(root, params = {}) {
   root.innerHTML = html`
   <section class="page leads">
     <header class="page-head">
-      <div><h1>Leads</h1><p class="muted" id="lead-count">Loading…</p></div>
+      <div><h1>${t("nav.leads")}</h1><p class="muted" id="lead-count">${t("common.loading")}</p></div>
       <div class="row gap wrap">
-        <a class="btn primary" href="#/scan">${raw(icon("scan", 18))} Scan</a>
-        ${raw(can("export") ? html`<button class="btn" id="export">${raw(icon("download", 18))} Export</button>` : "")}
+        <a class="btn primary" href="#/scan">${raw(icon("scan", 18))} ${t("nav.scan")}</a>
+        ${raw(can("export") ? html`<button class="btn" id="export">${raw(icon("download", 18))} ${t("leads.export")}</button>` : "")}
       </div>
     </header>
 
     <div class="views" role="tablist">
-      ${raw(VIEWS.map(([k, label]) => html`<button class="view-chip ${f.view === k ? "active" : ""}" data-view="${k}">${label}</button>`).join(""))}
+      ${raw(VIEWS.map(([k, label]) => html`<button class="view-chip ${f.view === k ? "active" : ""}" data-view="${k}">${t(label)}</button>`).join(""))}
     </div>
 
     <div class="toolbar">
-      <label class="search">${raw(icon("search", 18))}<input type="search" id="f-q" placeholder="Search name, company, email, phone" value="${f.q}"></label>
+      <label class="search">${raw(icon("search", 18))}<input type="search" id="f-q" placeholder="${t("leads.search")}" value="${f.q}"></label>
       <select id="f-sort" aria-label="Sort">${raw(SORTS.map(([k, t]) => html`<option value="${k}" ${f.sort === k ? "selected" : ""}>${t}</option>`).join(""))}</select>
       <button class="btn ${advanced ? "active" : ""}" id="more-filters">${raw(icon("filter", 18))} Filters</button>
     </div>
@@ -215,7 +207,7 @@ function leadRow(l, team, checked) {
     <a class="lr-main" href="#/lead?id=${l.id}">
       <strong>${l.full_name || "Unnamed lead"}</strong>
       <span class="muted small">${[l.job_title, l.company_name, l.country].filter(Boolean).join(" · ")}</span>
-      ${raw(interest.length || l.qualification?.needs_details ? `<span class="tags">${l.qualification?.needs_details ? '<span class="tag warn">Needs details</span>' : ""}${interest.map((p) => `<span class="tag">${esc(p)}</span>`).join("")}</span>` : "")}
+      ${raw(interest.length || l.qualification?.needs_details ? `<span class="tags">${l.qualification?.needs_details ? `<span class="tag warn">${esc(t("view.details"))}</span>` : ""}${interest.map((p) => `<span class="tag">${esc(p)}</span>`).join("")}</span>` : "")}
     </a>
     <span class="lr-prio"><span class="prio-tag prio-${l.priority}">${l.priority}</span><span class="score" title="Lead score">${l.lead_score}</span></span>
     <span class="lr-stage"><span class="stage-pill st-${l.status}">${STATUS_LABELS[l.status] ?? l.status}</span>
@@ -311,7 +303,10 @@ export async function renderLeadDetail(root, params) {
   const idx = PIPELINE.indexOf(l.status);
   // answers in the form's order (the built-in questions keep their old places for leads captured before forms)
   const shown = answerRows(q, state.form).filter(([, , fid]) => fid !== "product_interest");
-  const answers = shown.map(([label, text]) => info(label, text)).join("");
+  const mediaType = (fid) => (state.form?.fields ?? []).find((x) => x.id === fid && ["photo", "voice", "signature"].includes(x.type))?.type ?? q.answer_media?.[fid];
+  const answers = shown.map(([label, text, fid]) => mediaType(fid) && typeof q.answers?.[fid] === "string"
+    ? html`<div><dt>${label}</dt><dd><span class="media-ans" data-mpath="${q.answers[fid]}" data-mtype="${mediaType(fid)}">${t("common.loading")}</span></dd></div>`
+    : info(label, text)).join("");
   const timeline = [
     ...(notes.data ?? []).map((n) => ({ t: n.created_at, kind: "note", text: n.note, who: n.author_user_id })),
     ...(acts.data ?? []).map((a) => ({ t: a.activity_date, kind: a.activity_type, text: a.description, who: a.performed_by })),
@@ -352,7 +347,7 @@ export async function renderLeadDetail(root, params) {
     <div class="row gap wrap stage-extra">
       ${raw(l.status === "lost" ? '<span class="stage-pill st-lost">Lost</span>' : '<button class="btn small" data-status="lost">Mark as lost</button>')}
       ${raw(l.status === "archived" ? '<button class="btn small" data-status="new">Restore lead</button>' : '<button class="btn small danger" data-status="archived">Archive</button>')}
-      ${raw(can("delete_leads") ? '<button class="btn small danger" id="d-delete">Delete</button>' : "")}
+      ${raw(can("delete_leads") ? `<button class="btn small danger" id="d-delete">${esc(t("lead.delete"))}</button>` : "")}
       ${raw(isManager() ? html`<label class="inline">Owner <select id="d-assign"><option value="">Unassigned</option>
         ${raw(team.map((m) => html`<option value="${m.user_id}" ${l.assigned_user_id === m.user_id ? "selected" : ""}>${m.display_name ?? m.email}</option>`).join(""))}</select></label>` : "")}
     </div>
@@ -360,8 +355,8 @@ export async function renderLeadDetail(root, params) {
     <div class="lead-grid">
       <div class="lead-col">
         <article class="panel"><h3>${raw(icon("target", 18))} What they need
-            <button class="btn small" id="d-answers">${q.needs_details ? "Complete details" : "Edit answers"}</button></h3>
-          ${raw(q.needs_details ? '<p class="notice warn">Saved in Quick mode or without every required answer: complete the details while you remember the conversation.</p>' : "")}
+            <button class="btn small" id="d-answers">${q.needs_details ? t("lead.complete") : t("lead.edit_answers")}</button></h3>
+          ${raw(q.needs_details ? `<p class="notice warn">${esc(t("lead.needs_notice"))}</p>` : "")}
           ${raw((q.product_interest ?? []).length ? `<div class="tags lg">${q.product_interest.map((p) => `<span class="tag">${esc(p)}</span>`).join("")}</div>` : '<p class="muted">No product interest recorded.</p>')}
           <dl>
             ${raw(answers || ([
@@ -409,6 +404,9 @@ export async function renderLeadDetail(root, params) {
           <div id="att-view" class="att-view"></div>
           <div class="atts">${raw(atts.data.map((a) => html`<button class="btn small" data-path="${a.storage_path}">${a.attachment_type.replace("_", " ")}</button>`).join(""))}</div></article>` : "")}
 
+        <article class="panel" id="crm-panel" hidden><h3>${raw(icon("sync", 18))} CRM</h3><ul class="plain" id="crm-status"></ul>
+          <button class="btn small" id="crm-send">Send to CRM now</button></article>
+
         <article class="panel"><h3>${raw(icon("check", 18))} Consent</h3><ul class="plain">
           ${raw((consents.data ?? []).map((c) => html`<li><span class="consent-tag ${c.consent_status}">${c.consent_status === "granted" ? "Yes" : "No"}</span>
             ${consentLabel[c.consent_type] ?? c.consent_type}<span class="muted small"> · ${fmtDate(c.recorded_at)}</span></li>`).join("") || '<li class="muted">No consent recorded.</li>')}
@@ -417,7 +415,9 @@ export async function renderLeadDetail(root, params) {
     </div>
   </section>`;
 
-  const reload = () => renderLeadDetail(root, params);
+  const reload = () => renderLeadDetail(root, { id });
+  // opened from the scan list ("Details"): go straight to the questions
+  if (params.details) { history.replaceState(null, "", `#/lead?id=${id}`); setTimeout(() => root.querySelector("#d-answers")?.click(), 50); }
   const update = async (patch, msg) => {
     const { error } = await supabase.from("lc_leads").update(patch).eq("id", id);
     error ? toast(error.message, "error") : toast(msg, "success");
@@ -454,6 +454,21 @@ export async function renderLeadDetail(root, params) {
     if (type !== "note" && l.status === "new") await update({ status: "contacted" }, "Saved and marked contacted");
     reload();
   };
+  root.querySelectorAll("[data-mpath]").forEach((x) => showMediaAnswer(x, x.dataset.mpath, x.dataset.mtype));
+  // CRM / Google Sheets status of this lead (database/140, function lead-crm)
+  supabase.rpc("lc_crm_list", { p_company: l.company_id }).then(async ({ data }) => {
+    if (!data?.connections?.length) return;
+    const { data: st } = await supabase.rpc("lc_crm_lead_status", { p_lead: id });
+    const NAMES = { google_sheets: "Google Sheets", zoho: "Zoho CRM", hubspot: "HubSpot", salesforce: "Salesforce" };
+    $("#crm-panel").hidden = false;
+    $("#crm-status").innerHTML = data.connections.map((c) => { const x = (st ?? []).find((y) => y.provider === c.provider);
+      return html`<li><strong>${NAMES[c.provider]}</strong> · ${x ? (x.status === "sent" ? "sent " + timeAgo(x.synced_at) : x.status === "failed" ? "failed: " + (x.error ?? "") : "waiting") : "waiting"}</li>`; }).join("");
+    $("#crm-send").onclick = async (e) => {
+      e.target.disabled = true;
+      try { await callFunction("lead-crm", { action: "push", lead_id: id }, { timeoutMs: 60000 }); toast("Sent", "success"); reload(); }
+      catch (err) { toast(err.message, "error", 7000); e.target.disabled = false; }
+    };
+  });
   const front = (atts.data ?? []).find((a) => a.attachment_type === "card_front");
   if (front) showAttachment(front.storage_path, id, true);
   return bindContactLogging(root, reload);
@@ -504,13 +519,20 @@ function editAnswers(l, onDone) {
   if (!questions.length) return toast("Your lead form has no questions.", "info");
   const val = (fid) => q.answers?.[fid] ?? (fid === "product_interest" ? q.product_interest : fid === "decision_maker" && q.decision_maker != null ? (q.decision_maker ? "yes" : "no") : q[fid]);
   const draftLike = { qualification: { ...q, answers: Object.fromEntries(questions.map((x) => [x.id, val(x.id)]).filter(([, v]) => v != null)) } };
-  const m = modal(html`<form id="ans-form" class="review stack" novalidate><header class="review-head"><h2>${q.needs_details ? "Complete the details" : "Edit answers"}</h2>
+  const m = modal(html`<form id="ans-form" class="review stack" novalidate><header class="review-head"><h2>${q.needs_details ? t("lead.complete") : t("lead.edit_answers")}</h2>
       <button type="button" class="icon-btn" data-close aria-label="Close">✕</button></header>
     <p class="muted small">${l.full_name || "Unnamed lead"}${l.company_name ? " · " + l.company_name : ""}</p>
     <div class="review-qual" id="ans-area"></div>
-    <div class="row gap end"><span class="muted small" id="ans-score"></span><button type="button" class="btn" data-close>Cancel</button><button class="btn primary">Save answers</button></div></form>`, { wide: true });
+    <div class="row gap end"><span class="muted small" id="ans-score"></span><button type="button" class="btn" data-close>${t("common.cancel")}</button><button class="btn primary">${t("lead.save_answers")}</button></div></form>`, { wide: true });
   const el = m.el.querySelector("#ans-form");
   m.el.querySelector("#ans-area").innerHTML = questionsHtml(questions, draftLike.qualification.answers);
+  bindMedia(el, async (fid, blob, ext, type) => {
+    if (!navigator.onLine) throw new Error(t("media.online_needed"));
+    const path = `${l.company_id}/${l.submission_id ?? l.id}/answer_${fid}-${Date.now().toString(36)}.${ext}`;
+    const { error } = await supabase.storage.from("lead-files").upload(path, blob, { contentType: type, upsert: false });
+    if (error) throw new Error(error.message);
+    return path;
+  });
   const upd = () => { const a = applyShowIf(el, questions); const s = FB.score(form.fields, a, form.settings); m.el.querySelector("#ans-score").textContent = `score ${s.score} → ${s.priority}`; };
   el.addEventListener("input", upd); el.addEventListener("change", upd); upd();
   el.onsubmit = async (e) => {
@@ -520,8 +542,10 @@ function editAnswers(l, onDone) {
     const miss = missingRequired(questions, answers);
     const sc = FB.score(form.fields, answers, form.settings);
     const labels = Object.fromEntries(questions.filter((x) => x.id in answers).map((x) => [x.id, x.label]));
+    const media = Object.fromEntries(questions.filter((x) => x.id in answers && ["photo", "voice", "signature"].includes(x.type)).map((x) => [x.id, x.type]));
     const { error } = await supabase.rpc("lc_save_answers", { p_lead: l.id, p_answers: answers, p_labels: labels,
-      p_priority: sc.priority, p_score: sc.score, p_needs_details: miss.length > 0, p_extra: { ...builtInCopies(answers), form_score: sc.score } });
+      p_priority: sc.priority, p_score: sc.score, p_needs_details: miss.length > 0,
+      p_extra: { ...builtInCopies(answers), form_score: sc.score, answer_media: { ...(q.answer_media ?? {}), ...media } } });
     if (error) return toast(/lc_save_answers|could not find/i.test(error.message) ? "Saving answers needs the latest database update (140)." : error.message, "error", 6000);
     m.close();
     toast(miss.length ? `Saved. Still to answer: ${miss.map((x) => x.label).join(", ")}` : "Details complete", miss.length ? "info" : "success", 5000);

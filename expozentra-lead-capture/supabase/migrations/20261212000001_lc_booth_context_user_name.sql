@@ -1,3 +1,6 @@
+-- !!! SUPERSEDED by database/142-lead-scanning-autoscan.sql (16 Dec). Do NOT run this file again:
+-- it replaces lc_booth_context with an older copy (no plan, no lead form, no organizer controls).
+
 -- Add the signed-in person's first name to the booth context so the Home
 -- greeting says "Good morning, Ahmed" instead of the email prefix.
 -- Looked up like lc_team_names: the portal's company_users row for this

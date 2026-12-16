@@ -28,10 +28,10 @@ export function toast(message, kind = "info", ms = 3200) {
 }
 
 /** Simple modal. Returns { el, close }. */
-export function modal(innerHtml, { onClose, wide = false } = {}) {
+export function modal(innerHtml, { onClose, wide = false, sheet = false } = {}) {
   const wrap = document.createElement("div");
-  wrap.className = "modal-backdrop";
-  wrap.innerHTML = `<div class="modal ${wide ? "modal-wide" : ""}" role="dialog" aria-modal="true">${innerHtml}</div>`;
+  wrap.className = sheet ? "modal-backdrop sheet" : "modal-backdrop";
+  wrap.innerHTML = `<div class="modal ${wide ? "modal-wide" : ""} ${sheet ? "modal-sheet" : ""}" role="dialog" aria-modal="true">${innerHtml}</div>`;
   const close = () => { wrap.remove(); onClose?.(); };
   wrap.addEventListener("click", (e) => { if (e.target === wrap || e.target.closest("[data-close]")) close(); });
   document.addEventListener("keydown", function onKey(e) {

@@ -4,12 +4,16 @@
 import { supabase, callFunction, ApiError } from "../lib/supabase.js";
 import { isOnline, onConnectivityChange, isNative } from "../lib/platform.js";
 import * as store from "./store.js";
+import { lookupExisting, diffLead } from "./dupe.js";
 
 export const events = new EventTarget();
 const emit = (type, detail) => events.dispatchEvent(new CustomEvent(type, { detail }));
 
 let running = false;
 let timer;
+let accessCheck = null;
+/** main.js gives a check "may this company still scan?" (portal access); nothing is sent while it says no. */
+export function setAccessCheck(fn) { accessCheck = fn; }
 
 /** Save a capture locally and try to send it right away. */
 export async function enqueue(data, { status = "pending" } = {}) {
@@ -37,7 +41,7 @@ export async function pendingCount() {
   const c = await store.countByStatus();
   return {
     pending: (c.pending ?? 0) + (c.syncing ?? 0),
-    attention: (c.needs_review ?? 0) + (c.failed ?? 0) + (c.awaiting_card_review ?? 0),
+    attention: (c.needs_review ?? 0) + (c.failed ?? 0) + (c.awaiting_card_review ?? 0) + (c.update_review ?? 0),
     synced: c.synced ?? 0,
   };
 }
@@ -59,12 +63,40 @@ async function uploadFiles(item) {
     f.uploaded = true; changed = true;
   }
   if (changed) await updateItem(item.id, { data: { files } });
-  return files.filter((f) => f.uploaded).map((f) => ({
+  // only the card photos go to submit-lead as attachments; answer files (photo / voice / signature questions)
+  // are kept in the lead's answers (lc_save_answers) as their path in the bucket
+  return files.filter((f) => f.uploaded && !String(f.attachment_type).startsWith("answer_")).map((f) => ({
     storage_path: f.storage_path, attachment_type: f.attachment_type, file_type: f.content_type, file_size: f.size,
   }));
 }
 
+/**
+ * Captures made offline (or before the check could run): is this already a lead of the company?
+ * Nothing new -> not sent (no duplicate). Something new -> "Already a lead – new info" in Sync, for a person to decide.
+ * Returns true when the item was dealt with here.
+ */
+async function checkDuplicate(item) {
+  const d = item.data;
+  if (d.dupe_checked || d.duplicate_decision) return false;
+  const ex = await lookupExisting({ boothId: d.booth_id, payload: d.badge_payload, visitorId: d.visitor_id,
+    email: d.contact?.email, phone: d.contact?.phone, cc: d.cc ?? "" });
+  if (ex === undefined) return false;                       // cannot check (older database): the server's own match applies
+  if (ex === null) { await updateItem(item.id, { data: { dupe_checked: true } }); item.data.dupe_checked = true; return false; }
+  const changes = diffLead(ex, d, { cc: d.cc ?? "" });
+  const lead = { id: ex.id, lead_code: ex.lead_code, full_name: ex.full_name ?? null, company_name: ex.company_name ?? null };
+  if (!changes.length) {
+    await updateItem(item.id, { status: "synced", last_error: null, data: { result: { status: "unchanged", lead, message: "Already a lead, nothing new" } } });
+    for (const f of d.files ?? []) await store.deleteFile(f.file_id);
+    emit("synced", { id: item.id, res: { status: "unchanged", lead } });
+    return true;
+  }
+  await updateItem(item.id, { status: "update_review", last_error: null, data: { existing: ex, changes } });
+  emit("update_review", { id: item.id });
+  return true;
+}
+
 async function sendOne(item) {
+  if (await checkDuplicate(item)) return;
   await updateItem(item.id, { status: "syncing" });
   const d = item.data;
   const attachments = await uploadFiles(item);
@@ -103,13 +135,59 @@ async function sendOne(item) {
     const { error } = await supabase.rpc("lc_save_answers", {
       p_lead: leadId, p_answers: q.answers, p_labels: q.answer_labels ?? null,
       p_priority: d.priority ?? null, p_score: q.form_score ?? null, p_needs_details: !!q.needs_details,
-      p_extra: { form: q.form ?? null, capture_mode: q.capture_mode ?? null, form_score: q.form_score ?? null },
+      p_extra: { form: q.form ?? null, capture_mode: q.capture_mode ?? null, form_score: q.form_score ?? null, answer_media: q.answer_media ?? null },
     });
     if (error && !/lc_save_answers|schema cache|could not find/i.test(error.message)) console.warn("answers not stored", error.message);
+  }
+  // follow-up chosen on the capture form ("Today", "Tomorrow", "Next week") becomes a task on the lead
+  if (leadId && d.follow_up?.due_at && !d.follow_up.done) {
+    const { data: s } = await supabase.auth.getSession();
+    const uid = s.session?.user?.id;
+    const { error } = await supabase.from("lc_lead_tasks").insert({
+      lead_id: leadId, task_title: d.follow_up.title || "Follow up", due_date: d.follow_up.due_at, assigned_user_id: uid, created_by: uid,
+    });
+    if (error) console.warn("follow-up not saved", error.message);
   }
   await updateItem(item.id, { status: "synced", last_error: null, data: { result: res } });
   for (const f of d.files ?? []) await store.deleteFile(f.file_id); // free space on the device
   emit("synced", { id: item.id, res });
+}
+
+/**
+ * Business cards captured in auto-save mode: once online, the photo is uploaded, read (ocr-card) and the lead is sent
+ * with the details found. Cards that cannot be read stay in "Card to review" for a person to type the details.
+ */
+async function readWaitingCards() {
+  const cards = await store.listItems((r) => r.status === "awaiting_card_review" && r.data?.auto_ocr && !r.data?.ocr_tried);
+  for (const item of cards.reverse()) {
+    const d = item.data;
+    const f = (d.files ?? []).find((x) => x.attachment_type === "card_front");
+    if (!f) continue;
+    emit("card_reading", { id: item.id });
+    try {
+      if (!f.uploaded) {
+        const blob = await store.getFile(f.file_id);
+        if (!blob) throw new Error("photo missing");
+        const { error } = await supabase.storage.from("lead-files").upload(f.storage_path, blob, { contentType: "image/jpeg", upsert: false });
+        if (error && !/exist|duplicate/i.test(error.message)) throw new ApiError(0, "upload_failed", error.message);
+        f.uploaded = true;
+      }
+      const r = await callFunction("ocr-card", { booth_id: d.booth_id, storage_path: f.storage_path }, { timeoutMs: 30000 });
+      const contact = { ...(d.contact ?? {}) }, confidence = {};
+      for (const [k, v] of Object.entries(r.fields ?? {})) { if (v.value && !contact[k]) contact[k] = v.value; confidence[k] = v.confidence; }
+      const ok = contact.full_name || contact.email || contact.phone;
+      await updateItem(item.id, {
+        status: ok ? "pending" : "awaiting_card_review",
+        last_error: ok ? null : "The card could not be read. Type the details.",
+        data: { files: d.files, contact, confidence, ocr_text: r.text ?? null, ocr_tried: true,
+                qualification: { ...(d.qualification ?? {}), needs_details: true, card_auto_read: true } },
+      });
+    } catch (e) {
+      if (e instanceof ApiError && e.status === 0) return;          // offline again: try later
+      await updateItem(item.id, { last_error: e.message, data: { files: d.files, ocr_tried: true } });
+    }
+    emit("card_read", { id: item.id });
+  }
 }
 
 /** Process everything that is due. Safe to call often. */
@@ -117,9 +195,13 @@ export async function processQueue() {
   if (running || !isOnline()) return;
   const { data } = await supabase.auth.getSession();
   if (!data.session) return;
+  if (accessCheck) {
+    try { if (!(await accessCheck())) { emit("access_lost"); return; } } catch { /* offline / server busy: try below */ }
+  }
   running = true;
   emit("sync_start");
   try {
+    await readWaitingCards();
     const now = Date.now();
     const due = await store.listItems((r) => r.status === "pending" || r.status === "syncing");
     for (const item of due.reverse()) { // oldest first

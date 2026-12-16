@@ -21,7 +21,14 @@
   const TYPES = [
     ['single', 'One choice (buttons)'], ['dropdown', 'One choice (list)'], ['multi', 'Several choices'], ['yes_no', 'Yes / No'],
     ['rating', 'Rating 1–5'], ['text', 'Short text'], ['long_text', 'Long text'], ['number', 'Number'], ['date', 'Date'], ['product', 'Product interest'],
+    ['photo', 'Photo'], ['voice', 'Voice note'], ['signature', 'Signature'],
   ];
+  const MEDIA = new Set(['photo', 'voice', 'signature']);
+  // the languages a form can be translated into (the scanner app's languages)
+  const LANGS = [['ar', 'Arabic · العربية'], ['ur', 'Urdu · اردو'], ['hi', 'Hindi · हिन्दी'], ['bn', 'Bengali · বাংলা'], ['fr', 'French'], ['es', 'Spanish'],
+    ['pt', 'Portuguese'], ['de', 'German'], ['it', 'Italian'], ['ru', 'Russian · Русский'], ['tr', 'Turkish'], ['fa', 'Persian · فارسی'],
+    ['zh', 'Chinese · 中文'], ['ja', 'Japanese · 日本語'], ['ko', 'Korean · 한국어']];
+  const RTL = new Set(['ar', 'ur', 'fa']);
   const TYPE_LABEL = Object.fromEntries(TYPES);
   const CHOICE = new Set(['single', 'multi', 'dropdown']);
   const STANDARD = [['full_name', 'Full name'], ['company_name', 'Company'], ['job_title', 'Job title'], ['email', 'Email'],
@@ -92,6 +99,8 @@
   }
   function answerText(f, v) {
     if (v == null || v === '' || (Array.isArray(v) && !v.length)) return '';
+    if (f && MEDIA.has(f.type)) return f.type === 'photo' ? 'Photo attached' : f.type === 'voice' ? 'Voice note attached' : 'Signed';
+    if (!f && typeof v === 'string' && /\/answer_[^/]+\.(jpe?g|png|webm|m4a|mp4)$/i.test(v)) return 'File attached';
     if (f && CHOICE.has(f.type)) return asList(v).map(x => { const o = (f.options || []).find(o => String(o.value) === x); return o ? o.label : x; }).join(', ');
     if (f && f.type === 'yes_no') return v === true || v === 'yes' ? 'Yes' : 'No';
     if (Array.isArray(v)) return v.join(', ');
@@ -137,6 +146,11 @@
 .lfb-pf.cond{border-left:3px solid #93B4F5;padding-left:8px}
 .lfb-set{border:1px solid #DDE2ED;border-radius:12px;background:#fff;padding:12px;margin-top:12px;display:grid;gap:10px;grid-template-columns:repeat(3,minmax(0,1fr))}
 .lfb-set label{display:flex;flex-direction:column;gap:4px;font-size:12px;font-weight:600;color:#4A5570}.lfb-set .full{grid-column:1/-1}
+.lfb-tr summary{cursor:pointer;font-size:12.5px;font-weight:600;color:#4A5570;display:flex;gap:8px;align-items:center}
+.lfb-trb{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-top:8px}
+.lfb-trb label{display:flex;flex-direction:column;gap:4px;font-size:12px;font-weight:600;color:#4A5570}
+.lfb-trb input,.lfb-trb select{font:inherit;font-size:13.5px;border:1px solid #CBD2E1;border-radius:8px;padding:7px 9px;width:100%;box-sizing:border-box}
+.lfb-trb .lfb-note{grid-column:1/-1}
 .lfb-set input,.lfb-set select,.lfb-set textarea{font:inherit;font-size:13.5px;border:1px solid #CBD2E1;border-radius:8px;padding:7px 9px;width:100%;box-sizing:border-box}
 @media(max-width:600px){.lfb-body,.lfb-set{grid-template-columns:1fr}}`;
     document.head.appendChild(s);
@@ -149,7 +163,7 @@
     const ctl = o.controls || {}, feats = o.features || {};
     const orgById = new Map((o.orgFields || []).map(f => [f.id, f]));
     const S = { fields: JSON.parse(JSON.stringify(o.fields || [])), settings: Object.assign({ mode: 'full', hot: 60, warm: 30 }, o.settings || {}),
-                open: null, menu: false, busy: false, msg: '', dirty: false };
+                open: null, menu: false, busy: false, msg: '', dirty: false, trLang: 'ar', trOpen: false };
     const isOrg = f => mode === 'company' && orgById.has(f.id);
     const orgF = f => orgById.get(f.id) || {};
     const may = {
@@ -200,6 +214,12 @@
           ${src ? `<label>is one of<select data-si="in" multiple size="${Math.min(4, srcOpts.length)}">${srcOpts.map(x => `<option value="${esc(x.value)}" ${(f.show_if.in || []).map(String).includes(String(x.value)) ? 'selected' : ''}>${esc(x.label)}</option>`).join('')}</select></label>` : ''}` : ''}
         ${f.kind !== 'standard' && !may.logic() ? '<p class="lfb-note full">Show/hide rules are part of the Enterprise plan.</p>' : ''}
         ${!ed ? '<p class="lfb-note full">This is the organizer\'s question: the organizer decides its wording.</p>' : ''}
+        ${ed ? `<details class="full lfb-tr" ${S.trOpen ? 'open' : ''}><summary>Translations ${Object.keys(f.i18n || {}).length ? `<span class="lfb-tag">${Object.keys(f.i18n).map(esc).join(' · ')}</span>` : ''}</summary>
+          <div class="lfb-trb"><label>Language<select data-trlang>${LANGS.map(([c, n]) => `<option value="${c}" ${S.trLang === c ? 'selected' : ''}>${esc(n)}${(f.i18n || {})[c] ? ' ✓' : ''}</option>`).join('')}</select></label>
+            <label>Label in ${esc((LANGS.find(x => x[0] === S.trLang) || [, ''])[1])}<input type="text" maxlength="200" data-trk="label" dir="${RTL.has(S.trLang) ? 'rtl' : 'auto'}" value="${esc(((f.i18n || {})[S.trLang] || {}).label || '')}" placeholder="${esc(f.label)}"></label>
+            ${f.kind !== 'standard' && f.help ? `<label>Help text<input type="text" maxlength="300" data-trk="help" dir="${RTL.has(S.trLang) ? 'rtl' : 'auto'}" value="${esc(((f.i18n || {})[S.trLang] || {}).help || '')}" placeholder="${esc(f.help)}"></label>` : ''}
+            ${CHOICE.has(f.type) ? (f.options || []).map((o, j) => `<label>${esc(o.label)}<input type="text" maxlength="200" data-tropt="${j}" dir="${RTL.has(S.trLang) ? 'rtl' : 'auto'}" value="${esc((((f.i18n || {})[S.trLang] || {}).options || [])[j] || '')}" placeholder="${esc(o.label)}"></label>`).join('') : ''}
+            <p class="lfb-note">Staff who use the scanner in this language see these texts. Empty = the original text.</p></div></details>` : ''}
       </div></div>`;
     }
     function preview() {
@@ -212,6 +232,9 @@
         else if (f.type === 'rating') ctl2 = '<div class="ch"><em>★ 1</em><em>2</em><em>3</em><em>4</em><em>5</em></div>';
         else if (f.type === 'product') ctl2 = `<div class="ch">${(o.products || ['Product A', 'Product B']).slice(0, 5).map(p => `<em>${esc(p)}</em>`).join('')}</div>`;
         else if (f.type === 'long_text') ctl2 = '<div class="in tall"></div>';
+        else if (f.type === 'photo') ctl2 = '<div class="ch"><em>📷 Take photo</em></div>';
+        else if (f.type === 'voice') ctl2 = '<div class="ch"><em>🎙 Record</em></div>';
+        else if (f.type === 'signature') ctl2 = '<div class="ch"><em>✍ Sign</em></div>';
         return `<div class="lfb-pf ${f.show_if && f.show_if.field ? 'cond' : ''}"><span>${esc(f.label)}${star}</span>${ctl2}</div>`;
       };
       const shown = S.fields.filter(f => !f.hidden);
@@ -243,6 +266,8 @@
             <label>Default capture mode<select data-st="mode"><option value="full" ${S.settings.mode !== 'quick' ? 'selected' : ''}>Full form after each scan</option><option value="quick" ${S.settings.mode === 'quick' ? 'selected' : ''}>Quick: contact + Hot/Warm/Cold</option></select></label>
             <label>Hot from<input type="number" min="1" max="100" data-st="hot" value="${esc(S.settings.hot)}"></label>
             <label>Warm from<input type="number" min="0" max="100" data-st="warm" value="${esc(S.settings.warm)}"></label>
+            ${mode === 'organizer' ? `<details class="full lfb-tr"><summary>Consent text in other languages ${Object.keys(S.settings.consent_i18n || {}).length ? `<span class="lfb-tag">${Object.keys(S.settings.consent_i18n).map(esc).join(' · ')}</span>` : ''}</summary>
+              <div class="lfb-trb">${LANGS.map(([c, n]) => `<label>${esc(n)}<input type="text" maxlength="1000" data-ci="${c}" dir="${RTL.has(c) ? 'rtl' : 'auto'}" value="${esc((S.settings.consent_i18n || {})[c] || '')}"></label>`).join('')}</div></details>` : ''}
             ${mode === 'organizer' ? `<label class="full">Consent text shown on every lead <em style="font-weight:400">(staff tick it after asking the visitor)</em><textarea rows="2" maxlength="1000" data-st="consent_text" placeholder="The visitor agreed that this exhibitor may contact them about its products.">${esc(S.settings.consent_text || '')}</textarea></label>` : ''}
           </div>
         </div><div class="lfb-prev" aria-label="Phone preview">${preview()}</div></div>`;
@@ -275,6 +300,8 @@
     el.addEventListener('change', e => {
       const t = e.target, f = S.fields[S.open];
       if (t.dataset.st) { S.settings[t.dataset.st] = t.type === 'number' ? Number(t.value) : t.value; return touch(); }
+      if (t.dataset.trlang != null) { S.trLang = t.value; S.trOpen = true; return draw(); }
+      if (t.dataset.ci) { const m = Object.assign({}, S.settings.consent_i18n || {}); if (t.value.trim()) m[t.dataset.ci] = t.value.trim(); else delete m[t.dataset.ci]; S.settings.consent_i18n = m; S.dirty = true; return; }
       if (!f) return;
       if (t.dataset.k === 'required' || t.dataset.k === 'locked') { f[t.dataset.k] = t.checked; if (t.checked && t.dataset.k === 'required') f.hidden = false; return touch(); }
       if (t.dataset.k === 'type') {
@@ -292,6 +319,14 @@
     });
     el.addEventListener('input', e => {
       const t = e.target, f = S.fields[S.open]; if (!f) return;
+      if (t.dataset.trk || t.dataset.tropt != null) {
+        const tr = Object.assign({}, (f.i18n || {})[S.trLang] || {});
+        if (t.dataset.trk) tr[t.dataset.trk] = t.value; else { tr.options = (tr.options || []).slice(); tr.options[+t.dataset.tropt] = t.value; }
+        const empty = !tr.label && !tr.help && !(tr.options || []).some(Boolean);
+        f.i18n = Object.assign({}, f.i18n || {}); if (empty) delete f.i18n[S.trLang]; else f.i18n[S.trLang] = tr;
+        S.dirty = true; S.trOpen = true; const b = el.querySelector('[data-save]'); if (b) b.textContent = 'Save form';
+        return;
+      }
       if (t.dataset.k === 'label' || t.dataset.k === 'help') {
         f[t.dataset.k] = t.value; S.dirty = true;
         const b = el.querySelector('[data-save]'); if (b) b.textContent = 'Save form';
@@ -308,5 +343,5 @@
     return { get: () => ({ fields: S.fields, settings: S.settings }), dirty: () => S.dirty };
   }
 
-  g.EzLeadFormBuilder = { mount, visible, score, answerText, TYPES, TEMPLATES, STANDARD };
+  g.EzLeadFormBuilder = { mount, visible, score, answerText, TYPES, TEMPLATES, STANDARD, LANGS };
 })(typeof window !== 'undefined' ? window : globalThis);

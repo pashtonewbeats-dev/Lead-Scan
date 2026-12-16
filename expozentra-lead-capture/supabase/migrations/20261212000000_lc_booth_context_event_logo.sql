@@ -1,3 +1,6 @@
+-- !!! SUPERSEDED by database/142-lead-scanning-autoscan.sql (16 Dec). Do NOT run this file again:
+-- it replaces lc_booth_context with an older copy (no plan, no lead form, no organizer controls).
+
 -- Add the event's branding (event_branding.logo_url, favicon_url) to the booth
 -- context, so the lead-scanning app can show the event's own logo and favicon
 -- instead of the ExpoZentra ones. event_branding is keyed by (instance_id,

@@ -1,8 +1,9 @@
 import QRCode from "qrcode";
-import { supabase } from "../lib/supabase.js";
+import { supabase, callFunction } from "../lib/supabase.js";
 import { platform, APP_VERSION } from "../lib/platform.js";
 import { state, isAdmin, isOrganizer, signOut, refreshExhibitorConfig, can } from "../state.js";
 import { FB } from "../form.js";
+import { t, LANGS, currentLang, setLang } from "../i18n.js";
 import { openEventDashboard } from "./organizer.js";
 import { DEFAULT_TEMPLATE, messageFor } from "./contact.js";
 import { icon } from "./icons.js";
@@ -13,7 +14,13 @@ import { html, raw, $, toast, fmtDate } from "./dom.js";
 const FEATURE_LABEL = { custom_form: "Your own lead form", form_logic: "Show/hide rules", nfc: "NFC cards", voice_notes: "Voice notes", ai: "AI summaries",
   google_sheets: "Google Sheets", crm: "CRM sync", kiosk: "Kiosk mode", roi: "ROI card", eod_email: "End-of-day email", team_reports: "Team reports" };
 
-export async function renderSettings(root) {
+const CRM = [["google_sheets", "Google Sheets", "Every lead as a row in a Google Sheet that ExpoZentra creates in your Google Drive.", "google_sheets"],
+  ["zoho", "Zoho CRM", "Every lead as a Lead in Zoho CRM (matched by email).", "crm"],
+  ["hubspot", "HubSpot", "Every lead as a Contact in HubSpot, with the conversation as a note.", "crm"],
+  ["salesforce", "Salesforce", "Every lead as a Lead in Salesforce (matched by email).", "crm"]];
+const MODES = { all: "Every lead, straight away", hot_warm: "Only Hot and Warm leads", manual: "Only when sent from the lead page" };
+
+export async function renderSettings(root, params = {}) {
   const b = state.booth;
   const cs = b.company_settings ?? {};
   const roleText = b.role === "organizer" ? "Organizer (capturing for this company)" : { exhibitor_admin: "Company admin", sales_manager: "Sales manager", booth_staff: "Booth staff" }[b.role] ?? b.role;
@@ -21,7 +28,7 @@ export async function renderSettings(root) {
 
   root.innerHTML = html`
   <section class="page">
-    <header class="page-head"><div><h1>Settings</h1><p class="muted">${b.company_name} · Booth ${b.booth_number} · ${b.event_name}</p></div></header>
+    <header class="page-head"><div><h1>${t("nav.settings")}</h1><p class="muted">${b.company_name} · Booth ${b.booth_number} · ${b.event_name}</p></div></header>
     <div class="settings">
 
     ${raw(isAdmin() ? html`<article class="panel wide"><h3>${raw(icon("settings", 18))} Booth setup</h3>
@@ -43,24 +50,33 @@ export async function renderSettings(root) {
         <div class="span-2 row end"><button class="btn primary">Save setup</button></div>
       </form></article>
 
-      <article class="panel wide"><h3>${raw(icon("target", 18))} Lead form</h3>
+      <article class="panel wide"><h3>${raw(icon("target", 18))} ${t("settings.lead_form")}</h3>
         <p class="muted">What staff fill in after each scan. Points add up to the lead score; the organizer's questions are marked.</p>
         <div id="lead-form-box"></div></article>` : "")}
 
     ${raw(b.plan && b.role !== "organizer" ? html`<article class="panel"><h3>${raw(icon("card", 18))} Your plan</h3>
-      <p><strong>${b.plan.label ?? "—"}</strong>${b.plan.mode === "paid" && b.plan.source ? html` <span class="muted small">(${{ organizer: "given by the organizer", purchase: "bought", free: "free plan", standalone: "bought" }[b.plan.source] ?? b.plan.source})</span>` : ""}</p>
+      <p><strong>${b.plan.label ?? "—"}</strong>${raw(b.plan.mode === "paid" && b.plan.source ? html` <span class="muted small">(${{ organizer: "given by the organizer", purchase: "bought", free: "free plan", standalone: "bought from ExpoZentra" }[b.plan.source] ?? b.plan.source})</span>` : "")}</p>
       <p class="muted small">${Number(b.plan.devices) > 0 ? `Up to ${b.plan.devices} scanner devices` : Number(b.plan.devices) === 0 ? "Unlimited scanner devices" : ""}</p>
       <ul class="plain feats">${raw(Object.entries(FEATURE_LABEL).map(([k, t]) => `<li class="${b.plan.features?.[k] ? "" : "muted"}">${b.plan.features?.[k] ? "✓" : "–"} ${t}</li>`).join(""))}</ul>
       ${raw(b.plan.mode === "paid" && b.plan.plan_key !== "enterprise" ? '<p class="muted small">Upgrade in the exhibitor portal › Lead Scanning (your company admin).</p>' : "")}
     </article>` : "")}
 
-    ${raw(can("delete_leads") ? html`<article class="panel wide"><h3>${raw(icon("leads", 18))} Deleted leads</h3>
+    ${raw(b.role !== "organizer" ? html`<article class="panel wide"><h3>${raw(icon("sync", 18))} Connections: CRM and Google Sheets</h3>
+      <p class="muted">Leads are sent automatically every few minutes; changes to a lead are sent again. Deleted leads are never sent.</p>
+      <div id="crm"><p class="muted">${t("common.loading")}</p></div></article>` : "")}
+
+    ${raw(can("delete_leads") ? html`<article class="panel wide"><h3>${raw(icon("leads", 18))} ${t("settings.deleted")}</h3>
       <p class="muted">Deleted leads stay here for 30 days and can be restored. They are not counted anywhere meanwhile.</p>
       <div id="bin"><p class="muted">Loading…</p></div></article>` : "")}
 
     ${raw(isAdmin() || isOrganizer() ? html`<article class="panel"><h3>${raw(icon("leads", 18))} Add staff to this booth</h3>
       <p class="muted">Staff sign in, tap “Scan booth QR” and start capturing on their own phone. The code works for 3 days, up to 50 people.</p>
       <button class="btn primary" id="make-code">Show booth QR</button><div id="code-out"></div></article>` : "")}
+
+    <article class="panel"><h3>${raw(icon("settings", 18))} ${t("settings.language")}</h3>
+      <p class="muted">${t("settings.language_hint")}</p>
+      <select id="lang-sel" aria-label="${t("settings.language")}">${raw(LANGS.map(([c, n]) => `<option value="${c}" ${c === currentLang() ? "selected" : ""}>${n}</option>`).join(""))}</select>
+    </article>
 
     <article class="panel"><h3>${raw(icon("sync", 18))} This device</h3>
       <dl><div><dt>Signed in</dt><dd>${state.user.email ?? ""}</dd></div>
@@ -82,6 +98,7 @@ export async function renderSettings(root) {
     </div>
   </section>`;
 
+  $("#lang-sel").onchange = (e) => { setLang(e.target.value); location.reload(); };
   $("#switch-booth").onclick = async () => { await store.setMeta("booth", null); state.booth = null; location.hash = "#/home"; location.reload(); };
   $("#refresh-config").onclick = async () => { await refreshExhibitorConfig(); toast("Updated", "success"); };
   $("#logout").onclick = async () => {
@@ -100,6 +117,76 @@ export async function renderSettings(root) {
         <p class="muted small">Works until ${fmtDate(data.expires_at)}</p></div>`;
     };
   }
+  // ---- connections (function lead-crm) ----
+  if (params.crm) {
+    toast(params.crm_status === "ok" ? `${(CRM.find((c) => c[0] === params.crm) ?? [, params.crm])[1]} is connected. Your leads are on their way.` : `Could not connect: ${params.crm_msg ?? "try again"}`, params.crm_status === "ok" ? "success" : "error", 7000);
+    history.replaceState(null, "", "#/settings");
+  }
+  const loadCrm = async () => {
+    const box = $("#crm"); if (!box) return;
+    const { data, error } = await supabase.rpc("lc_crm_list", { p_company: b.company_id });
+    if (error) { box.innerHTML = html`<p class="muted">${/lc_crm_list|could not find/i.test(error.message) ? "Needs the latest database update (140)." : error.message}</p>`; return; }
+    const may = data?.may ?? {}, conns = data?.connections ?? [];
+    const qs = (state.form?.fields ?? []).filter((f) => f.kind !== "standard" && !f.hidden);
+    box.innerHTML = html`<div class="crm-grid">${raw(CRM.map(([key, name, text, feat]) => {
+      const c = conns.find((x) => x.provider === key), planOk = !!may.features?.[feat];
+      const status = c ? (c.status === "error" ? html`<span class="chip error">Needs attention</span>` : html`<span class="chip ok">Connected</span>`) : "";
+      return html`<div class="crm-card" data-crm="${key}"><div class="row between"><strong>${name}</strong>${raw(status)}</div>
+        <p class="muted small">${text}</p>
+        ${raw(c ? html`<p class="small">${c.account ?? ""}${c.settings?.sheet_url ? raw(html` · <a href="${c.settings.sheet_url}" target="_blank" rel="noopener">Open the sheet</a>`) : ""}</p>
+          <p class="small muted">${c.sent} sent · ${c.waiting} waiting${c.failed ? ` · ${c.failed} failed` : ""}${c.last_sync_at ? " · last " + fmtDate(c.last_sync_at) : ""}</p>
+          ${raw(c.last_error ? html`<p class="notice warn small">${c.last_error}</p>` : "")}
+          ${raw(may.may_connect ? html`<label class="small">Send<select data-mode>${raw(Object.entries(MODES).map(([v, l]) => `<option value="${v}" ${(c.settings?.mode ?? "all") === v ? "selected" : ""}>${l}</option>`).join(""))}</select></label>
+            ${raw(key !== "google_sheets" && qs.length ? html`<details class="small"><summary>Map questions to ${name} fields (optional)</summary>
+              ${raw(qs.map((f) => html`<label class="row gap"><span style="flex:1">${f.label}</span><input data-map="${f.id}" placeholder="API field name" value="${c.settings?.map?.[f.id] ?? ""}" style="max-width:12rem"></label>`).join(""))}
+              <p class="muted small">Every answer is also in the description / note. A field name must exist in ${name} (e.g. a custom field's API name).</p>
+              <button type="button" class="btn small" data-savemap>Save mapping</button></details>` : "")}
+            <div class="row gap wrap"><button type="button" class="btn small" data-sync>Send now</button><button type="button" class="btn small" data-connect>Reconnect</button><button type="button" class="btn small danger" data-disconnect>Disconnect</button></div>` : "")}`
+        : !planOk ? html`<p class="muted small">${feat === "crm" ? "Part of the Enterprise plan." : "Part of the Pro and Enterprise plans."} Upgrade in the exhibitor portal › Lead Scanning.</p>`
+        : !may.may_connect ? html`<p class="muted small">Your company admin can connect it.</p>`
+        : html`${raw(key === "zoho" ? html`<label class="small">Your Zoho data centre<select data-dc><option value="com">zoho.com (US / global)</option><option value="eu">zoho.eu (Europe)</option><option value="in">zoho.in (India)</option><option value="com.au">zoho.com.au</option><option value="jp">zoho.jp</option><option value="ca">zohocloud.ca</option><option value="sa">zoho.sa (Saudi Arabia)</option><option value="com.cn">zoho.com.cn</option></select></label>` : "")}
+            ${raw(key === "salesforce" ? '<label class="check small"><input type="checkbox" data-sandbox> Sandbox (test.salesforce.com)</label>' : "")}
+            <button type="button" class="btn primary small" data-connect>Connect ${name}</button>`)}
+      </div>`;
+    }).join(""))}</div>`;
+  };
+  $("#crm")?.addEventListener("click", async (e) => {
+    const card = e.target.closest("[data-crm]"); if (!card) return;
+    const provider = card.dataset.crm, btn = e.target.closest("button"); if (!btn) return;
+    try {
+      if (btn.hasAttribute("data-connect")) {
+        btn.disabled = true;
+        const r = await callFunction("lead-crm", { action: "start", company_id: b.company_id, provider, return_url: location.origin + location.pathname + "#/settings",
+          options: { zoho_dc: card.querySelector("[data-dc]")?.value, salesforce_sandbox: !!card.querySelector("[data-sandbox]")?.checked } });
+        location.href = r.url; return;
+      }
+      if (btn.hasAttribute("data-sync")) {
+        btn.disabled = true;
+        const r = await callFunction("lead-crm", { action: "sync", company_id: b.company_id }, { timeoutMs: 120000 });
+        const x = r.results?.[provider] ?? {};
+        toast(`${x.sent ?? 0} sent${x.failed ? `, ${x.failed} failed: ${x.errors?.[0] ?? ""}` : ""}`, x.failed ? "warn" : "success", 6000);
+      }
+      if (btn.hasAttribute("data-disconnect")) {
+        if (!confirm("Disconnect? Leads already sent stay where they are.")) return;
+        await callFunction("lead-crm", { action: "disconnect", company_id: b.company_id, provider });
+      }
+      if (btn.hasAttribute("data-savemap")) {
+        const map = {}; card.querySelectorAll("[data-map]").forEach((i) => { if (i.value.trim()) map[i.dataset.map] = i.value.trim(); });
+        await callFunction("lead-crm", { action: "settings", company_id: b.company_id, provider, settings: { mode: card.querySelector("[data-mode]")?.value, map } });
+        toast("Mapping saved", "success");
+      }
+    } catch (err) { toast(err.message, "error", 7000); btn.disabled = false; }
+    loadCrm();
+  });
+  $("#crm")?.addEventListener("change", async (e) => {
+    const sel = e.target.closest("[data-mode]"); if (!sel) return;
+    const card = e.target.closest("[data-crm]");
+    const map = {}; card.querySelectorAll("[data-map]").forEach((i) => { if (i.value.trim()) map[i.dataset.map] = i.value.trim(); });
+    try { await callFunction("lead-crm", { action: "settings", company_id: b.company_id, provider: card.dataset.crm, settings: { mode: sel.value, map } }); toast("Saved", "success"); }
+    catch (err) { toast(err.message, "error"); }
+  });
+  loadCrm();
+
   // ---- deleted leads ----
   const loadBin = async () => {
     const box = $("#bin"); if (!box) return;

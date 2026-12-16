@@ -4,6 +4,7 @@ import { state, selectBooth, joinWithCode, loadSession, signOut, accessMessage }
 import { scanNative, startWebcamScanner } from "../capture/qr.js";
 import { html, raw, $, toast, modal, fmtDate, debounce } from "./dom.js";
 import { openEventDashboard } from "./organizer.js";
+import { t, LANGS, currentLang, setLang } from "../i18n.js";
 
 export async function renderLogin(root, { onDone }) {
   root.innerHTML = html`
@@ -11,31 +12,33 @@ export async function renderLogin(root, { onDone }) {
     <div class="auth-card">
       <img class="auth-logo" src="./images/expozentra-logo-cropped.png" alt="ExpoZentra">
       <h1>Lead scanning</h1>
-      <p class="muted">Sign in with your ExpoZentra portal account.</p>
+      <p class="muted">${t("login.subtitle")}</p>
       <form id="pw-form" class="stack">
-        <label>Email<input name="email" type="email" autocomplete="username" required></label>
-        <label>Password<input name="password" type="password" autocomplete="current-password" required></label>
-        <button class="btn primary" type="submit">Sign in</button>
+        <label>${t("login.email")}<input name="email" type="email" autocomplete="username" required></label>
+        <label>${t("login.password")}<input name="password" type="password" autocomplete="current-password" required></label>
+        <button class="btn primary" type="submit">${t("login.signin")}</button>
       </form>
-      <div class="divider"><span>or</span></div>
+      <div class="divider"><span>${t("login.or")}</span></div>
       <form id="otp-form" class="stack">
-        <label>Exhibitor? Email me a sign-in code<input name="email" type="email" placeholder="you@company.com" required></label>
-        <button class="btn" type="submit">Send code</button>
+        <label>${t("login.otp")}<input name="email" type="email" placeholder="you@company.com" required></label>
+        <button class="btn" type="submit">${t("login.send_code")}</button>
       </form>
       <form id="otp-verify" class="stack" hidden>
-        <label>Code from the email<input name="token" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6,8}" required></label>
-        <button class="btn primary" type="submit">Verify and sign in</button>
+        <label>${t("login.code")}<input name="token" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6,8}" required></label>
+        <button class="btn primary" type="submit">${t("login.verify")}</button>
       </form>
+      <label class="lang-pick">${t("settings.language")}<select id="lang-login">${raw(LANGS.map(([c, n]) => `<option value="${c}" ${c === currentLang() ? "selected" : ""}>${n}</option>`).join(""))}</select></label>
     </div>
   </section>`;
 
+  $("#lang-login").onchange = (e) => { setLang(e.target.value); renderLogin(root, { onDone }); };
   let otpEmail = "";
   $("#pw-form").onsubmit = async (e) => {
     e.preventDefault();
     const f = new FormData(e.target);
     const { error } = await supabase.auth.signInWithPassword({ email: f.get("email"), password: f.get("password") });
     if (error) return toast(error.message === "Invalid login credentials"
-      ? "Wrong email or password. Exhibitors without a password can use “Email me a sign-in code”." : error.message, "error", 6000);
+      ? t("login.wrong") : error.message, "error", 6000);
     await loadSession(); onDone();
   };
   $("#otp-form").onsubmit = async (e) => {
@@ -44,7 +47,7 @@ export async function renderLogin(root, { onDone }) {
     const { error } = await supabase.auth.signInWithOtp({ email: otpEmail, options: { shouldCreateUser: true } });
     if (error) return toast(error.message, "error");
     $("#otp-verify").hidden = false;
-    toast("Code sent. Check your email.", "info");
+    toast(t("login.code_sent"), "info");
   };
   $("#otp-verify").onsubmit = async (e) => {
     e.preventDefault();
@@ -61,9 +64,9 @@ export async function renderBoothPicker(root, { onDone }) {
   root.innerHTML = html`
   <section class="auth">
     <div class="auth-card wide">
-      <h1>Where are you capturing leads?</h1>
-      <p class="muted">Every lead is saved to the company you pick here.</p>
-      <div id="my-companies"><p class="muted">Loading…</p></div>
+      <h1>${t("picker.title")}</h1>
+      <p class="muted">${t("picker.sub")}</p>
+      <div id="my-companies"><p class="muted">${t("common.loading")}</p></div>
       <div id="organizer-block" hidden>
         <div class="divider"><span>Organizer</span></div>
         <div id="org-events" class="booth-list"></div>
@@ -77,15 +80,15 @@ export async function renderBoothPicker(root, { onDone }) {
           <div id="org-company-list" class="booth-list"></div>
         </div>
       </div>
-      <div class="divider"><span>Temporary staff?</span></div>
+      <div class="divider"><span>${t("picker.temp")}</span></div>
       <div class="stack">
-        <button class="btn" id="scan-join">Scan booth QR from your admin</button>
+        <button class="btn" id="scan-join">${t("picker.scan_join")}</button>
         <form id="code-form" class="row gap">
-          <input name="code" placeholder="Or type the booth code" autocapitalize="characters" required>
-          <button class="btn" type="submit">Join</button>
+          <input name="code" placeholder="${t("picker.code")}" autocapitalize="characters" required>
+          <button class="btn" type="submit">${t("picker.join")}</button>
         </form>
       </div>
-      <p class="muted small">Signed in as ${state.user?.email ?? ""} · <a href="#" id="logout">Sign out</a></p>
+      <p class="muted small">${t("picker.signed_in", { email: state.user?.email ?? "" })} · <a href="#" id="logout">${t("picker.sign_out")}</a></p>
     </div>
   </section>`;
 
@@ -121,25 +124,31 @@ export async function renderBoothPicker(root, { onDone }) {
   };
 
   // ---- company memberships ----
-  const [{ data: companies, error: cErr }, { data: events, error: eErr }, { data: closed }] = await Promise.all([
+  const [{ data: allCompanies, error: cErr }, { data: events, error: eErr }, { data: closed }, { data: access }] = await Promise.all([
     supabase.rpc("lc_my_companies"),
     supabase.rpc("lc_my_organizer_events"),
     // companies at events where the organizer has lead scanning switched off (database/141; ignored if not installed)
     supabase.rpc("lc_my_closed_companies").then((r) => r, () => ({ data: [] })),
+    // may this person scan for each company (database/142: plan / licence bought in the portal, organizer's switch, archived)
+    supabase.rpc("lc_my_company_access").then((r) => r, () => ({ data: null })),
   ]);
+  const noAccess = new Map((access ?? []).filter((a) => !a.allowed).map((a) => [a.company_id, a.message]));
+  const companies = (allCompanies ?? []).filter((c) => !noAccess.has(c.company_id));
   const roleLabel = { exhibitor_admin: "Admin", sales_manager: "Sales manager", booth_staff: "Staff" };
   const mine = $("#my-companies");
   const locked = (closed ?? []).filter((c) => !(companies ?? []).some((o) => o.company_id === c.company_id));
+  // companies the portal does not allow to scan: shown greyed with the reason, cannot be opened
+  for (const c of allCompanies ?? []) if (noAccess.has(c.company_id)) locked.push({ ...c, why: noAccess.get(c.company_id) });
   const lockedHtml = locked.length ? html`<div class="booth-list">${raw(locked.map((c) => html`
-      <button class="booth-item" data-locked="${c.event_name}" aria-disabled="true" style="opacity:.6">
-        <strong>${c.company_name}</strong>
+      <button class="booth-item locked" data-locked="${c.why ?? "Lead scanning is off for this event."}" aria-disabled="true">
+        <strong>🔒 ${c.company_name}</strong>
         <span>${c.event_name}${c.start_date ? " · " + fmtDate(c.start_date, false) : ""}</span>
-        <span class="muted">No access: lead scanning is off for this event</span>
+        <span class="muted">No access: ${c.why ?? "lead scanning is off for this event"}</span>
       </button>`).join(""))}</div>` : "";
   if (cErr) mine.innerHTML = html`<p class="error">${cErr.message}</p>`;
   else if (!companies?.length) {
     mine.innerHTML = locked.length
-      ? html`<p class="error">You don't have access: lead scanning is not available for your event.</p>${raw(lockedHtml)}`
+      ? html`<p class="error">You don't have access to lead scanning for your company in the ExpoZentra portal.</p>${raw(lockedHtml)}`
       : events?.length ? "" : html`<p class="muted">Your account is not linked to a company at an open event.
       Ask the organizer to add <strong>${state.user?.email ?? ""}</strong> as a company user in the portal, or scan a booth QR.</p>`;
   } else {
@@ -154,7 +163,7 @@ export async function renderBoothPicker(root, { onDone }) {
     const b = e.target.closest("[data-company]");
     if (b) return openCompany(Number(b.dataset.company), b);
     const l = e.target.closest("[data-locked]");
-    if (l) toast(`You don't have access: lead scanning is not available for ${l.dataset.locked}.`, "warn", 6000);
+    if (l) toast(`You don't have access. ${l.dataset.locked}`, "warn", 7000);
   };
 
   // ---- organizer events ----

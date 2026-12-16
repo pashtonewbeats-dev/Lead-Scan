@@ -75,15 +75,15 @@ export async function startWebcamScanner(container, onCode, { continuous = false
   frame.className = "scan-frame";
   container.replaceChildren(video, frame);
 
-  let stream;
+  let stream, caps = {}, track = null;
   try {
     stream = await navigator.mediaDevices.getUserMedia({
       // barcodes have thin bars: ask for the sharpest picture the camera has
       video: { facingMode: { ideal: "environment" }, width: { ideal: 1920 }, height: { ideal: 1080 } }, audio: false,
     });
     // keep refocusing (helps 1D barcodes held close to a webcam); ignored where unsupported
-    const track = stream.getVideoTracks()[0];
-    const caps = track?.getCapabilities?.() ?? {};
+    track = stream.getVideoTracks()[0];
+    caps = track?.getCapabilities?.() ?? {};
     if (caps.focusMode?.includes?.("continuous")) {
       track.applyConstraints({ advanced: [{ focusMode: "continuous" }] }).catch(() => {});
     }
@@ -124,7 +124,56 @@ export async function startWebcamScanner(container, onCode, { continuous = false
     video.srcObject = null;
   };
   tick();
+  // torch (phone browsers that allow it, mostly Chrome on Android)
+  let torchOn = false;
+  stop.hasTorch = !!caps.torch;
+  stop.torch = async () => { torchOn = !torchOn; await track?.applyConstraints({ advanced: [{ torch: torchOn }] }).catch(() => {}); return torchOn; };
   return stop;
+}
+
+const NATIVE_FORMATS = ["QrCode", "Pdf417", "Aztec", "DataMatrix", "Code128", "Code39", "Code93", "Codabar", "Itf", "Ean13", "Ean8", "UpcA", "UpcE"];
+
+/**
+ * Android + iOS: the camera stays open behind the app (ML Kit live scanning) and every code found
+ * calls onCode(text). No full-screen scanner that closes after each badge, so scanning many visitors
+ * in a row is instant. The page must be transparent while it runs: the html element gets the class
+ * "native-scan" (see styles.css) and only the scanner overlay is drawn.
+ * Returns { stop(), torch() } or null when live scanning is not available (then use scanNative()).
+ */
+export async function startNativeLive(onCode, { onError } = {}) {
+  if (!isNative) return null;
+  const { BarcodeScanner, BarcodeFormat, LensFacing } = await import("@capacitor-mlkit/barcode-scanning");
+  if (typeof BarcodeScanner.startScan !== "function") return null;
+  const { supported } = await BarcodeScanner.isSupported();
+  if (!supported) { onError?.("This device has no usable camera."); return null; }
+  const perm = await BarcodeScanner.requestPermissions();
+  if (perm.camera !== "granted" && perm.camera !== "limited") {
+    onError?.("Camera permission is off. Enable it for Expozentra Leads in the phone's Settings.");
+    return null;
+  }
+  document.documentElement.classList.add("native-scan");
+  const listener = await BarcodeScanner.addListener("barcodesScanned", (ev) => {
+    for (const b of ev.barcodes ?? []) { const t = b.rawValue ?? b.displayValue; if (t) onCode(t); }
+  });
+  try {
+    await BarcodeScanner.startScan({ formats: NATIVE_FORMATS.map((f) => BarcodeFormat[f]).filter(Boolean), lensFacing: LensFacing?.Back });
+  } catch (e) {
+    await listener.remove();
+    document.documentElement.classList.remove("native-scan");
+    onError?.(e.message || "The camera could not start.");
+    return null;
+  }
+  let stopped = false;
+  return {
+    hasTorch: true,
+    torch: async () => { try { await BarcodeScanner.toggleTorch(); return (await BarcodeScanner.isTorchEnabled()).enabled; } catch { return false; } },
+    stop: async () => {
+      if (stopped) return; stopped = true;
+      document.documentElement.classList.remove("native-scan");
+      try { await listener.remove(); } catch { /* */ }
+      try { await BarcodeScanner.stopScan(); } catch { /* */ }
+    },
+  };
 }
 
 /** Read a QR from an image file (e.g. a screenshot of an e-badge). */

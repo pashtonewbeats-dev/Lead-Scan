@@ -5,12 +5,15 @@ import { supabase } from "../lib/supabase.js";
 import * as sync from "../offline/sync.js";
 import * as store from "../offline/store.js";
 import { openReview } from "./scanner.js";
+import { applyUpdate } from "../offline/dupe.js";
+import { askUpdate } from "./update-dialog.js";
 import { html, raw, $, toast, fmtDate } from "./dom.js";
 
 const STATUS = {
   pending: ["Waiting to sync", "pending"],
   syncing: ["Syncing", "pending"],
   needs_review: ["Possible duplicate", "warn"],
+  update_review: ["Already a lead – new info", "warn"],
   awaiting_card_review: ["Card to review", "warn"],
   failed: ["Needs attention", "error"],
   synced: ["Saved", "ok"],
@@ -20,7 +23,7 @@ export async function renderQueue(root) {
   const draw = async () => {
     const items = await store.listItems();
     const last = await sync.lastSyncAt();
-    const attention = items.filter((i) => ["needs_review", "failed", "awaiting_card_review"].includes(i.status));
+    const attention = items.filter((i) => ["needs_review", "failed", "awaiting_card_review", "update_review"].includes(i.status));
     const waiting = items.filter((i) => ["pending", "syncing"].includes(i.status));
     const done = items.filter((i) => i.status === "synced").slice(0, 15);
     const el = $("#queue-root");
@@ -52,6 +55,7 @@ export async function renderQueue(root) {
     if (act === "link") sync.retry(id, { duplicate_decision: { action: "link", lead_id: btn.dataset.lead } });
     if (act === "edit") openFromQueue(item);
     if (act === "read-card") { await ocrItem(item, true); }
+    if (act === "update") await reviewUpdate(item);
   };
   sync.events.addEventListener("changed", draw);
   return () => sync.events.removeEventListener("changed", draw);
@@ -76,14 +80,32 @@ function row(i, actions) {
     </div>
     ${raw(i.last_error ? html`<p class="small ${i.status === "failed" ? "error" : "muted"}">${i.last_error}</p>` : "")}
     ${raw(i.status === "needs_review" ? html`<ul class="cands">${raw(cand)}</ul>` : "")}
+    ${raw(i.status === "update_review" ? html`<p class="small">${d.existing?.full_name ?? ""} ${d.existing?.lead_code ? "(" + d.existing.lead_code + ")" : ""} is already your lead. New: ${(d.changes ?? []).map((c) => c.label ?? c.key).join(", ")}</p>` : "")}
     ${raw(actions ? html`<div class="row gap wrap">
       ${raw(i.status === "needs_review" ? `<button class="btn small primary" data-act="new" data-id="${i.id}">Different person — save as new</button>` : "")}
       ${raw(i.status === "awaiting_card_review" && !d.ocr_done ? `<button class="btn small" data-act="read-card" data-id="${i.id}" ${navigator.onLine ? "" : "disabled"}>Read card now</button>` : "")}
-      ${raw(i.status !== "needs_review" ? `<button class="btn small primary" data-act="edit" data-id="${i.id}">Review & save</button>` : "")}
+      ${raw(i.status === "update_review" ? `<button class="btn small primary" data-act="update" data-id="${i.id}">Update the lead?</button>` : "")}
+      ${raw(!["needs_review", "update_review"].includes(i.status) ? `<button class="btn small primary" data-act="edit" data-id="${i.id}">Review & save</button>` : "")}
       ${raw(i.status === "failed" ? `<button class="btn small" data-act="retry" data-id="${i.id}">Retry</button>` : "")}
       <button class="btn small danger" data-act="discard" data-id="${i.id}">Discard</button>
     </div>` : "")}
   </li>`;
+}
+
+/** "Already a lead – new info": ask, then update the lead (or leave it), and take the capture off the device. */
+async function reviewUpdate(item) {
+  const d = item.data;
+  if (!navigator.onLine) return toast("Go online to update the lead.", "warn");
+  const res = await askUpdate(d.existing, d.changes ?? []);
+  if (res.action === "open") { location.hash = `#/lead?id=${d.existing.id}`; return; }
+  try {
+    let lead = d.existing;
+    if (res.action === "update") lead = await applyUpdate(d.existing, res.changes, d, { cc: d.cc ?? "" });
+    await sync.updateItem(item.id, { status: "synced", last_error: null,
+      data: { result: { status: res.action === "update" ? "updated" : "unchanged", lead: { id: lead.id, lead_code: lead.lead_code, full_name: lead.full_name, company_name: lead.company_name } } } });
+    for (const f of d.files ?? []) await store.deleteFile(f.file_id);
+    toast(res.action === "update" ? "Lead updated" : "Not changed — no duplicate was created", "success");
+  } catch (e) { toast(e.message, "error", 6000); }
 }
 
 async function openFromQueue(item) {
@@ -131,7 +153,7 @@ async function ocrItem(item, verbose = false) {
 /** Called when the device comes back online: read every card captured offline. */
 export async function runPendingCardOcr() {
   if (!navigator.onLine || !state.booth) return;
-  const items = await store.listItems((r) => r.status === "awaiting_card_review");
+  const items = await store.listItems((r) => r.status === "awaiting_card_review" && !r.data?.auto_ocr);
   let n = 0;
   for (const it of items) if (!it.data.ocr_done && (await ocrItem(it))) n++;
   if (n) toast(`${n} business card${n > 1 ? "s" : ""} read — review them in the Sync tab`, "info", 5000);

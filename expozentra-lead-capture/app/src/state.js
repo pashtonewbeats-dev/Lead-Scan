@@ -63,7 +63,7 @@ export async function refreshExhibitorConfig() {
   if (!error && ctx) {
     state.booth = { ...state.booth, ...ctx, blocked: null };
     await store.setMeta("booth", state.booth);
-  } else if (error && /event_not_open|booth_not_active|not_allowed/.test(error.message)) {
+  } else if (error && /event_not_open|booth_not_active|not_allowed|no_access|no_plan/.test(error.message)) {
     // the organizer switched lead scanning off (or this person lost access): the app shows "no access"
     state.booth = { ...state.booth, blocked: accessMessage(error.message) };
     await store.setMeta("booth", state.booth);
@@ -98,6 +98,9 @@ export function accessMessage(msg) {
     const t = m.replace(/^.*?device_limit:?\s*/, "").trim();
     return t.length > 12 ? t : "Your company has reached its number of scanner devices. The company admin can sign out a device in Settings, or upgrade the plan in the exhibitor portal › Lead Scanning.";
   }
+  // database/142: "no_access:<reason>: <message for people>"
+  const na = m.match(/no_access:[a-z_]+:\s*(.+)$/s);
+  if (na) return na[1].trim();
   if (/no_plan|no lead scanning plan/i.test(m)) return "Your company has no lead scanning plan yet. The company admin can buy one in the exhibitor portal › Lead Scanning.";
   if (/event_not_open|not switched on/i.test(m)) return "You don't have access: lead scanning is not available for this event.";
   if (/booth_not_active/.test(m)) return "You don't have access: this booth was switched off by the organizer.";

@@ -1,0 +1,36 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/mcp-server-card/v1.json",
+  "version": "1.0",
+  "protocolVersion": "2025-06-18",
+  "name": "expozentra-lead-scanning",
+  "serverInfo": {
+    "name": "expozentra-lead-scanning",
+    "title": "ExpoZentra Lead Scanning",
+    "version": "1.0.0"
+  },
+  "description": "Public, read-only product and support information for ExpoZentra Leads.",
+  "documentationUrl": "https://lead-scanning.expozentra.com/llms.txt",
+  "endpoint": "https://lead-scanning.expozentra.com/mcp.php",
+  "transport": {
+    "type": "streamable-http",
+    "endpoint": "/mcp.php"
+  },
+  "capabilities": {
+    "tools": {}
+  },
+  "authentication": {
+    "required": false
+  },
+  "tools": [
+    {
+      "name": "get_product_info",
+      "description": "What ExpoZentra Leads does, who it is for and what is needed to sign in.",
+      "inputSchema": { "type": "object", "properties": {} }
+    },
+    {
+      "name": "get_support_contact",
+      "description": "How to contact ExpoZentra support and where to read the terms and privacy policy.",
+      "inputSchema": { "type": "object", "properties": {} }
+    }
+  ]
+}

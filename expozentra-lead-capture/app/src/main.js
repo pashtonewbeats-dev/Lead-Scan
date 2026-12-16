@@ -12,6 +12,9 @@ import { renderSettings } from "./ui/settings.js";
 import { renderHome } from "./ui/home.js";
 import { renderFollowUps } from "./ui/followups.js";
 import { icon } from "./ui/icons.js";
+import { t, applyLang } from "./i18n.js";
+
+applyLang();
 
 const app = document.getElementById("app");
 document.documentElement.dataset.platform = platform;
@@ -83,15 +86,15 @@ function shell(active) {
         <span class="muted">${b.event_name}</span>
       </div>
       <nav class="nav" aria-label="Main">
-        ${raw(item("home", "Home", "home", "m-show"))}
-        ${raw(item("leads", "Leads", "leads", "m-show"))}
-        ${raw(item("scan", "Scan", "scan", "m-show m-scan"))}
-        ${raw(item("followups", "Follow-ups", "tasks", "m-show"))}
-        ${raw(item("queue", "Sync", "sync", "m-hide"))}
-        ${raw(item("settings", "Settings", "settings", "m-show m-more"))}
+        ${raw(item("home", t("nav.home"), "home", "m-show"))}
+        ${raw(item("leads", t("nav.leads"), "leads", "m-show"))}
+        ${raw(item("scan", t("nav.scan"), "scan", "m-show m-scan"))}
+        ${raw(item("followups", t("nav.followups"), "tasks", "m-show"))}
+        ${raw(item("queue", t("nav.sync"), "sync", "m-hide"))}
+        ${raw(item("settings", t("nav.settings"), "settings", "m-show m-more"))}
       </nav>
       <div class="side-foot">
-        <span class="conn ${state.online ? "on" : "off"}" id="conn" role="button" tabindex="0" title="Tap to sync now">${raw(icon("wifi", 14))}<span>${state.online ? "Online" : "Offline"}</span></span>
+        <span class="conn ${state.online ? "on" : "off"}" id="conn" role="button" tabindex="0" title="${t("conn.tap")}">${raw(icon("wifi", 14))}<span>${state.online ? t("conn.online") : t("conn.offline")}</span></span>
         <a class="pending" id="pending-pill" href="#/queue" hidden></a>
         <span class="who muted small">${state.user.email ?? ""}</span>
       </div>
@@ -99,7 +102,7 @@ function shell(active) {
     <header class="mbar">
       <div><strong>${b.company_name}</strong><span class="muted small"> · Booth ${b.booth_number}</span></div>
       <a class="pending" id="pending-pill-m" href="#/queue" hidden></a>
-      <span class="conn-dot ${state.online ? "on" : "off"}" id="conn-m" title="${state.online ? "Online" : "Offline"}"></span>
+      <span class="conn-dot ${state.online ? "on" : "off"}" id="conn-m" title="${state.online ? t("conn.online") : t("conn.offline")}"></span>
     </header>
     <main id="view" class="view"></main>
   </div>`;
@@ -114,7 +117,7 @@ function renderNoAccess() {
       <h1>You don't have access</h1>
       <p>${b.blocked}</p>
       <p class="muted small">${b.company_name ?? ""}${b.event_name ? " · " + b.event_name : ""}</p>
-      <p class="muted small">Leads already captured on this device stay saved here and are sent as soon as lead scanning is switched on again for this event.</p>
+      <p class="muted small">Access is set in the ExpoZentra portal (app.expozentra.com). Leads already captured on this device stay saved here and are sent once your company has access again.</p>
       <div class="stack">
         <button class="btn primary" id="na-retry">Check again</button>
         <button class="btn" id="na-other">Choose another company</button>
@@ -125,7 +128,7 @@ function renderNoAccess() {
   $("#na-retry").onclick = async (e) => {
     e.target.disabled = true;
     await refreshExhibitorConfig();
-    if (state.booth?.blocked) { toast("Still no access. Lead scanning is not available for this event yet.", "warn", 5000); e.target.disabled = false; }
+    if (state.booth?.blocked) { toast(`Still no access. ${state.booth.blocked}`, "warn", 6000); e.target.disabled = false; }
     else { toast("Lead scanning is on again.", "success"); render(); }
   };
   $("#na-other").onclick = async () => { await leaveBooth(); render(); };
@@ -142,6 +145,15 @@ async function recheckAccess() {
   if (!!state.booth?.blocked !== was) render();
 }
 document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") recheckAccess(); });
+// and every 5 minutes while the app is open, so a company switched off in the portal stops scanning soon
+setInterval(() => { if (document.visibilityState === "visible") recheckAccess(); }, 5 * 60_000);
+// before sending captures, make sure the company still has access (otherwise the server would reject them for good)
+sync.events.addEventListener("access_lost", () => { if (state.booth?.blocked) render(); });
+sync.setAccessCheck(async () => {
+  if (!state.booth) return true;
+  if (Date.now() - lastCheck > 60_000) { await recheckAccess(); }
+  return !state.booth?.blocked;
+});
 
 function bindShell() {
   $("#conn")?.addEventListener("click", () => { sync.processQueue(); toast("Syncing…", "info", 1200); });
@@ -152,7 +164,7 @@ export async function updateCounts() {
   for (const pill of [$("#pending-pill"), $("#pending-pill-m")]) {
     if (!pill) continue;
     pill.hidden = c.pending + c.attention === 0;
-    pill.textContent = c.attention ? `${c.attention} need a decision` : `${c.pending} waiting to sync`;
+    pill.textContent = c.attention ? t("pill.attention", { n: c.attention }) : t("pill.pending", { n: c.pending });
     pill.classList.toggle("warn", c.attention > 0);
   }
   for (const badge of document.querySelectorAll("[data-queue-badge]")) {
@@ -202,9 +214,9 @@ sync.events.addEventListener("changed", () => updateCounts());
 sync.events.addEventListener("connectivity", (e) => {
   state.online = e.detail;
   const el = $("#conn");
-  if (el) { el.querySelector("span").textContent = e.detail ? "Online" : "Offline"; el.className = `conn ${e.detail ? "on" : "off"}`; }
+  if (el) { el.querySelector("span").textContent = e.detail ? t("conn.online") : t("conn.offline"); el.className = `conn ${e.detail ? "on" : "off"}`; }
   const dot = $("#conn-m");
-  if (dot) { dot.className = `conn-dot ${e.detail ? "on" : "off"}`; dot.title = e.detail ? "Online" : "Offline"; }
+  if (dot) { dot.className = `conn-dot ${e.detail ? "on" : "off"}`; dot.title = e.detail ? t("conn.online") : t("conn.offline"); }
   if (e.detail) runPendingCardOcr();
 });
 sync.events.addEventListener("synced", (e) => {
