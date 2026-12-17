@@ -428,11 +428,6 @@ dt { color: var(--muted); font-size: .85rem; } dd { margin: 0; word-break: break
 .webcam-area { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: .75rem; margin-bottom: 1rem; display: grid; gap: .5rem; }
 .scan-box { position: relative; background: #000; border-radius: 10px; overflow: hidden; aspect-ratio: 16 / 9; max-height: 420px; display: grid; place-items: center; color: #fff; }
 .scan-video { width: 100%; height: 100%; object-fit: cover; }
-.card-checks { list-style: none; margin: 0 0 12px; padding: 0; }
-#card-guide-list p { margin: 8px 0 4px; }
-#card-guide-list .card-checks { display: flex; flex-wrap: wrap; gap: 0 14px; font-size: .9rem; margin-bottom: 8px; }
-.card-checks li { padding: 2px 0; opacity: .65; }
-.card-checks li.ok { opacity: 1; }
 /* wide enough for a 1D barcode, tall enough for a QR */
 .scan-frame { position: absolute; inset: 16% 18%; border: 3px solid var(--accent); border-radius: 12px; box-shadow: 0 0 0 9999px rgba(0,0,0,.35); }
 .scan-frame::after { content: ""; position: absolute; left: 6%; right: 6%; top: 50%; height: 2px; background: rgba(255,80,80,.85); box-shadow: 0 0 8px rgba(255,80,80,.9); }
@@ -735,3 +730,11 @@ details.more summary { cursor: pointer; color: var(--brand-2); font-weight: 600;
 .upd-acts .btn { flex: 1; min-height: 44px; }
 .booth-item.locked { opacity: .65; cursor: not-allowed; }
 .upd-vals { display: block; }
+
+/* ---- AI assistant on a lead (lead-ai) ---- */
+.ai-panel { border-color: #d9d0fb; background: linear-gradient(180deg, #f7f4ff, var(--surface) 60%); }
+.ai-panel .ai-fu-opts { margin-top: .5rem; }
+.ai-out { display: grid; gap: .5rem; margin-top: .6rem; }
+.ai-out:empty { display: none; }
+.ai-out textarea, .ai-out input { width: 100%; }
+.ai-bullets { margin: 0; padding-left: 1.1rem; display: grid; gap: .25rem; }

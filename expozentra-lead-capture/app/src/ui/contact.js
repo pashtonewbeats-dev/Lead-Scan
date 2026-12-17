@@ -23,7 +23,7 @@ export function messageFor(lead) {
     .replaceAll("{booth}", b.booth_number ?? "");
 }
 
-const digits = (lead) => String(lead.normalized_phone || lead.phone || "").replace(/\D/g, "");
+export const digits = (lead) => String(lead.normalized_phone || lead.phone || "").replace(/\D/g, "");
 
 /** Contact buttons for one lead. `lead` needs id, full_name, phone/normalized_phone, email, status. */
 export function contactButtons(lead, { labels = false } = {}) {

@@ -7,6 +7,7 @@ import { readAnswers, applyShowIf, missingRequired, questionsHtml } from "./scan
 import { t } from "../i18n.js";
 import { bindMedia, showMediaAnswer } from "./media.js";
 import { animateIn } from "./anim.js";
+import { aiPanelHtml, bindAiPanel } from "./ai-panel.js";
 import { icon } from "./icons.js";
 import { contactButtons, bindContactLogging, openFollowUp, completeTask } from "./contact.js";
 import {
@@ -384,6 +385,7 @@ export async function renderLeadDetail(root, params) {
       </div>
 
       <div class="lead-col side">
+        ${raw(aiPanelHtml())}
         <article class="panel"><h3>${raw(icon("tasks", 18))} Follow-ups</h3>
           <ul class="task-list compact">${raw(openTasks.map((t) => html`<li class="${new Date(t.due_date) < new Date() ? "overdue" : ""}">
             <button class="tick" data-task-done="${t.id}" aria-label="Mark done">${raw(icon("check", 14))}</button>
@@ -416,6 +418,7 @@ export async function renderLeadDetail(root, params) {
   </section>`;
 
   const reload = () => renderLeadDetail(root, { id });
+  bindAiPanel(root, l, reload);
   // opened from the scan list ("Details"): go straight to the questions
   if (params.details) { history.replaceState(null, "", `#/lead?id=${id}`); setTimeout(() => root.querySelector("#d-answers")?.click(), 50); }
   const update = async (patch, msg) => {

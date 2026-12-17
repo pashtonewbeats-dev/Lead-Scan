@@ -1,10 +1,12 @@
 // Sync tab: what is waiting on this device, what needs a person to decide.
 import { state } from "../state.js";
-import { readCard } from "../capture/ocr.js";
+import { callFunction } from "../lib/supabase.js";
+import { supabase } from "../lib/supabase.js";
 import * as sync from "../offline/sync.js";
 import * as store from "../offline/store.js";
 import { openReview } from "./scanner.js";
 import { applyUpdate } from "../offline/dupe.js";
+import { readCardFields } from "../lib/ai.js";
 import { askUpdate } from "./update-dialog.js";
 import { html, raw, $, toast, fmtDate } from "./dom.js";
 
@@ -82,7 +84,7 @@ function row(i, actions) {
     ${raw(i.status === "update_review" ? html`<p class="small">${d.existing?.full_name ?? ""} ${d.existing?.lead_code ? "(" + d.existing.lead_code + ")" : ""} is already your lead. New: ${(d.changes ?? []).map((c) => c.label ?? c.key).join(", ")}</p>` : "")}
     ${raw(actions ? html`<div class="row gap wrap">
       ${raw(i.status === "needs_review" ? `<button class="btn small primary" data-act="new" data-id="${i.id}">Different person — save as new</button>` : "")}
-      ${raw(i.status === "awaiting_card_review" && !d.ocr_done ? `<button class="btn small" data-act="read-card" data-id="${i.id}" >Read card now</button>` : "")}
+      ${raw(i.status === "awaiting_card_review" && !d.ocr_done ? `<button class="btn small" data-act="read-card" data-id="${i.id}" ${navigator.onLine ? "" : "disabled"}>Read card now</button>` : "")}
       ${raw(i.status === "update_review" ? `<button class="btn small primary" data-act="update" data-id="${i.id}">Update the lead?</button>` : "")}
       ${raw(!["needs_review", "update_review"].includes(i.status) ? `<button class="btn small primary" data-act="edit" data-id="${i.id}">Review & save</button>` : "")}
       ${raw(i.status === "failed" ? `<button class="btn small" data-act="retry" data-id="${i.id}">Retry</button>` : "")}
@@ -121,7 +123,7 @@ async function openFromQueue(item) {
   }, { queueItemId: item.id });
 }
 
-/** Read a card that was saved for later, so staff only need to confirm. */
+/** Upload + OCR a card captured offline, so staff only need to confirm. */
 async function ocrItem(item, verbose = false) {
   const d = item.data;
   const f = (d.files ?? []).find((x) => x.attachment_type === "card_front");
@@ -129,7 +131,12 @@ async function ocrItem(item, verbose = false) {
   try {
     const blob = await store.getFile(f.file_id);
     if (!blob) return;
-    const r = await readCard(blob, d.cc ?? state.booth?.event_settings?.default_country_code);
+    if (!f.uploaded) {
+      const { error } = await supabase.storage.from("lead-files").upload(f.storage_path, blob, { contentType: "image/jpeg", upsert: false });
+      if (error && !/exist|duplicate/i.test(error.message)) throw new Error("Upload failed");
+      f.uploaded = true;
+    }
+    const r = await readCardFields(d.booth_id, f.storage_path, { ai: !!d.ai_card });
     const contact = { ...(d.contact ?? {}) }, confidence = { ...(d.confidence ?? {}) };
     for (const [k, v] of Object.entries(r.fields ?? {})) {
       if (v.value && !contact[k]) contact[k] = v.value;
@@ -146,7 +153,7 @@ async function ocrItem(item, verbose = false) {
 
 /** Called when the device comes back online: read every card captured offline. */
 export async function runPendingCardOcr() {
-  if (!state.booth) return;
+  if (!navigator.onLine || !state.booth) return;
   const items = await store.listItems((r) => r.status === "awaiting_card_review" && !r.data?.auto_ocr);
   let n = 0;
   for (const it of items) if (!it.data.ocr_done && (await ocrItem(it))) n++;

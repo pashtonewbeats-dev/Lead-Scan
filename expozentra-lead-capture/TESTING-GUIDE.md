@@ -1,4 +1,6 @@
-# ExpoZentra Lead Scanning: install and test guide (16 Dec release)
+# ExpoZentra Lead Scanning: install and test guide (16–17 Dec release)
+
+> AI features: set them up with **AI-SETUP.md** first, then test with Part H.
 
 This guide covers the desktop browser, Android and iOS, online and offline. Work through it in order. Tick each line as you go. If a line fails, note the step number, the device and what you saw, then send that to me.
 
@@ -213,6 +215,20 @@ Turn on **Airplane mode** on the phone. On desktop, disconnect Wi-Fi, or use Dev
 | 5 | Plans off and a licence add-on chosen (Overview › Licence add-on): a company that did **not** buy it | *🔒 “Your company has not bought lead scanning…”. After a completed order with the add-on, it can scan. **Always allow** also lets it scan* |
 | 6 | Archive the company, or archive one company user, in the portal | *That company, or that person, can no longer open it in the app or send leads* |
 | 7 | Organizer (event team) captures for a company from the organizer list | *Still allowed, so the help desk can capture* |
+
+---
+
+## Part H: AI (after AI-SETUP.md)
+| # | Do this | Expected |
+|---|---|---|
+| 1 | Pro or Enterprise company › Scan business card (auto-save off) | *“Reading the card…”, then “Card read with AI”. The fields are filled in, including Arabic or Urdu cards in their own script* |
+| 2 | Auto-save on: scan 3 cards quickly | *Each one is saved at once, and the names appear in the list as the cards are read* |
+| 3 | Open a lead › ✨ AI assistant › **Summarize lead** | *2–4 bullets, a next step and a suggested rating. **Save as note** adds it to the history, and **Set to hot** changes the rating* |
+| 4 | **Draft follow-up** › WhatsApp › اردو › Write it | *An Urdu message (right-to-left) that ends with “[Your name]”. **Open WhatsApp** opens the chat with the text filled in* |
+| 5 | Basic plan company | *No AI panel on the lead page. Cards are read with the standard reader* |
+| 6 | Portal › Lead Scanning › Exhibitor rules › AI: set the daily limit to 2, then use AI 3 times | *The 3rd time says the daily limit is used. Card reading still works with the standard reader* |
+| 7 | Switch AI off in the portal | *The app shows no AI panel (after it re-checks, within 5 minutes or on reopening)* |
+| 8 | Supabase › Table editor › `lc_ai_usage` | *One row per AI action, with tokens. No names, photos or texts* |
 
 ---
 

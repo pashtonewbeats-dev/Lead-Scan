@@ -4,8 +4,8 @@
 import { supabase, callFunction, ApiError } from "../lib/supabase.js";
 import { isOnline, onConnectivityChange, isNative } from "../lib/platform.js";
 import * as store from "./store.js";
-import { readCard } from "../capture/ocr.js";
 import { lookupExisting, diffLead } from "./dupe.js";
+import { readCardFields } from "../lib/ai.js";
 
 export const events = new EventTarget();
 const emit = (type, detail) => events.dispatchEvent(new CustomEvent(type, { detail }));
@@ -155,7 +155,7 @@ async function sendOne(item) {
 }
 
 /**
- * Business cards captured in auto-save mode: once online, the photo is read on the device and the lead is sent
+ * Business cards captured in auto-save mode: once online, the photo is uploaded, read (ocr-card) and the lead is sent
  * with the details found. Cards that cannot be read stay in "Card to review" for a person to type the details.
  */
 async function readWaitingCards() {
@@ -166,20 +166,25 @@ async function readWaitingCards() {
     if (!f) continue;
     emit("card_reading", { id: item.id });
     try {
-      const blob = await store.getFile(f.file_id);
-      if (!blob) throw new Error("photo missing");
-      const r = await readCard(blob, d.cc);
+      if (!f.uploaded) {
+        const blob = await store.getFile(f.file_id);
+        if (!blob) throw new Error("photo missing");
+        const { error } = await supabase.storage.from("lead-files").upload(f.storage_path, blob, { contentType: "image/jpeg", upsert: false });
+        if (error && !/exist|duplicate/i.test(error.message)) throw new ApiError(0, "upload_failed", error.message);
+        f.uploaded = true;
+      }
+      const r = await readCardFields(d.booth_id, f.storage_path, { ai: !!d.ai_card });
       const contact = { ...(d.contact ?? {}) }, confidence = {};
       for (const [k, v] of Object.entries(r.fields ?? {})) { if (v.value && !contact[k]) contact[k] = v.value; confidence[k] = v.confidence; }
-      // a name alone is not trusted: a poor photo can turn into junk text, so a person checks it
-      const ok = contact.email || contact.phone;
+      const ok = contact.full_name || contact.email || contact.phone;
       await updateItem(item.id, {
         status: ok ? "pending" : "awaiting_card_review",
-        last_error: ok ? null : "No email or phone found on the card. Check the details.",
+        last_error: ok ? null : "The card could not be read. Type the details.",
         data: { files: d.files, contact, confidence, ocr_text: r.text ?? null, ocr_tried: true,
                 qualification: { ...(d.qualification ?? {}), needs_details: true, card_auto_read: true } },
       });
     } catch (e) {
+      if (e instanceof ApiError && e.status === 0) return;          // offline again: try later
       await updateItem(item.id, { last_error: e.message, data: { files: d.files, ocr_tried: true } });
     }
     emit("card_read", { id: item.id });

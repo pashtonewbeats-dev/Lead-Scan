@@ -49,7 +49,7 @@ expozentra-lead-capture/
 │       ├── submit-lead/           save a lead (no duplicates on retry, duplicate check, consent, score)
 │       ├── resolve-badge/         preview a badge scan
 │       ├── join-booth/            booth QR join + device registration
-│       └── ocr-card/              business card reading (Google Cloud Vision, not used by the app now)
+│       └── ocr-card/              business card reading (Google Cloud Vision)
 └── app/                           the scanner app (Vite + plain JavaScript)
 ```
 
@@ -83,7 +83,8 @@ npx supabase functions deploy ocr-card
 npx supabase secrets set ALLOWED_ORIGINS="https://yourdomain.com,capacitor://localhost,https://localhost,http://localhost:5173"
 ```
 
-Business card reading needs no setup and no key: the app reads cards on the device with Tesseract.js (English / Latin letters). The `ocr-card` function is no longer called by the app.
+Business card reading (optional, can be added later):
+`npx supabase secrets set GOOGLE_VISION_API_KEY=your-key` (Google Cloud → enable Cloud Vision API → API key restricted to that API).
 
 ### C. The app on your computer
 
