@@ -23,6 +23,7 @@ import { html, raw, esc, $, toast, modal, fmtDate } from "./dom.js";
 import { lookupExisting, findQueued, queuedAsLead, diffLead, applyUpdate, mergeIntoQueued } from "../offline/dupe.js";
 import { askUpdate } from "./update-dialog.js";
 import { aiOffered, readCardFields } from "../lib/ai.js";
+import { readCard as readCardOnDevice } from "../capture/ocr.js";
 import { icon } from "./icons.js";
 
 const AUTO_KEY = "rapid_mode";            // stored under the old name, so the choice of earlier versions is kept
@@ -526,6 +527,19 @@ async function processCard(blob, { auto = false } = {}) {
 
 /** Upload the card image and run server OCR. Fills draft.contact + draft.confidence. */
 export async function readCardOnline(draft, blob) {
+  // free on-device reading (Tesseract) first; AI or the server reader is used only if it finds nothing or the AI is on
+  if (!aiOffered(state.booth)) {
+    try {
+      const r = await readCardOnDevice(blob, cc());
+      const found = Object.entries(r.fields ?? {}).filter(([, v]) => v.value);
+      if (found.length) {
+        for (const [k, v] of found) { if (!draft.contact[k]) draft.contact[k] = v.value; draft.confidence[k] = v.confidence; }
+        draft.ocr_text = r.text;
+        draft.info = "Card read on this device. Yellow fields need a second look.";
+        return;
+      }
+    } catch (e) { console.warn("on-device card reading failed, using the server reader", e); }
+  }
   const f = draft.files.find((x) => x.attachment_type === "card_front");
   if (!f.uploaded) {
     const { error } = await supabase.storage.from("lead-files").upload(f.storage_path, blob, { contentType: "image/jpeg", upsert: false });

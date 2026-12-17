@@ -6,6 +6,7 @@
   "description": "Expozentra lead capture \u2014 one codebase for desktop browsers, Android and iOS",
   "scripts": {
     "dev": "vite",
+    "prebuild": "node scripts/copy-ocr.mjs",
     "build": "vite build",
     "preview": "vite preview",
     "cap:sync": "npm run build && npx cap sync",
@@ -25,9 +26,11 @@
     "@exxili/capacitor-nfc": "^0.0.12",
     "@supabase/supabase-js": "^2.58.0",
     "barcode-detector": "^3.0.0",
-    "qrcode": "^1.5.4"
+    "qrcode": "^1.5.4",
+    "tesseract.js": "^7.0.0"
   },
   "devDependencies": {
+    "@tesseract.js-data/eng": "^1.0.0",
     "@capacitor/cli": "^8.0.0",
     "vite": "^7.0.0"
   }
